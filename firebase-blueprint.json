@@ -1,0 +1,124 @@
+{
+  "entities": {
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Atomic unique username reservation mapping a normalized username to a Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID that owns this username."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9._-]+$",
+          "description": "Normalized unique lowercase username."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display name chosen by the user."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch timestamp in milliseconds."
+        }
+      },
+      "required": ["uid", "username", "displayName", "createdAt"]
+    },
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Private user profile and UI preferences owned by a single Firebase Auth user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9._-]+$" },
+        "name": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 120 },
+        "avatar": { "type": "string", "maxLength": 400000 },
+        "theme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "fontSize": { "type": "string", "enum": ["small", "normal", "large", "xlarge"] },
+        "defaultUnit": { "type": "string", "maxLength": 16 },
+        "notificationsEnabled": { "type": "boolean" },
+        "soundEnabled": { "type": "boolean" },
+        "budgetAlert50": { "type": "boolean" },
+        "budgetAlert75": { "type": "boolean" },
+        "budgetAlert90": { "type": "boolean" },
+        "budgetAlert100": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "username", "name", "theme"]
+    },
+    "ShoppingListDoc": {
+      "title": "ShoppingListDoc",
+      "description": "A user shopping list containing bounded item entries and budget goals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "completed", "archived"] },
+        "isShared": { "type": "boolean" },
+        "updatedAt": { "type": "number" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "name", "ownerId", "status", "isShared", "items", "updatedAt"]
+    },
+    "HistoryRecordDoc": {
+      "title": "HistoryRecordDoc",
+      "description": "Snapshot of a completed shopping trip.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "listId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "date": { "type": "string", "maxLength": 32 },
+        "totalEstimated": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "completedAt": { "type": "number" }
+      },
+      "required": ["id", "name", "completedAt", "items"]
+    },
+    "CatalogPrefsDoc": {
+      "title": "CatalogPrefsDoc",
+      "description": "Compact document holding user favorite catalog IDs and custom added products.",
+      "type": "object",
+      "properties": {
+        "favoriteIds": { "type": "array" },
+        "customItems": { "type": "array" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["favoriteIds", "customItems", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Unique username reservation index used to prevent duplicate usernames."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private profile and preferences for each authenticated user."
+    },
+    "/users/{userId}/lists/{listId}": {
+      "schema": { "$ref": "#/entities/ShoppingListDoc" },
+      "description": "Shopping lists belonging to the authenticated user."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/HistoryRecordDoc" },
+      "description": "Completed purchase history belonging to the authenticated user."
+    },
+    "/users/{userId}/meta/{docId}": {
+      "schema": { "$ref": "#/entities/CatalogPrefsDoc" },
+      "description": "Compact catalog preferences (favorites and custom items) for the user."
+    }
+  }
+}

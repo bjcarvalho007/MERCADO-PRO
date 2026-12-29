@@ -1,0 +1,266 @@
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  deleteUser,
+  onAuthStateChanged,
+  User,
+} from 'firebase/auth';
+import { doc, getDoc, runTransaction, updateDoc } from 'firebase/firestore';
+import { auth, db } from './firebase';
+import { UserProfile } from '../types';
+import { DEFAULT_USER } from './storage';
+
+const SYNTHETIC_DOMAIN = 'usuarios.mercadopro.app';
+
+export function normalizeUsername(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/[^a-z0-9._-]/g, '');
+}
+
+export function validateUsername(raw: string): { valid: boolean; normalized: string; message?: string } {
+  const normalized = normalizeUsername(raw);
+  if (!normalized) {
+    return { valid: false, normalized, message: 'Digite um nome de usuário.' };
+  }
+  if (normalized.length < 3) {
+    return { valid: false, normalized, message: 'Use pelo menos 3 letras ou números.' };
+  }
+  if (normalized.length > 24) {
+    return { valid: false, normalized, message: 'Use no máximo 24 caracteres.' };
+  }
+  if (!/^[a-z0-9._-]+$/.test(normalized)) {
+    return { valid: false, normalized, message: 'Use apenas letras, números, ponto, traço ou underline.' };
+  }
+  return { valid: true, normalized };
+}
+
+export function usernameToSyntheticEmail(normalizedUsername: string): string {
+  return `${normalizedUsername}@${SYNTHETIC_DOMAIN}`;
+}
+
+export function formatFirebaseAuthError(error: unknown): string {
+  const code = (error as { code?: string })?.code || '';
+  const msg = error instanceof Error ? error.message : String(error);
+
+  if (code === 'auth/email-already-in-use' || msg.includes('USERNAME_TAKEN')) {
+    return 'Esse nome de usuário já está em uso. Escolha outro nome!';
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+    return 'Usuário ou senha incorretos. Confira e tente novamente.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'A senha precisa ter pelo menos 6 caracteres.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Muitas tentativas seguidas. Aguarde um instante e tente novamente.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Ative "E-mail/senha" em Firebase Console → Authentication → Método de login para liberar o cadastro.';
+  }
+  if (code === 'auth/network-request-failed' || msg.includes('offline')) {
+    return 'Sem conexão com a internet no momento. Verifique sua rede e tente novamente.';
+  }
+  if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+    return 'Falta publicar as regras do Firestore no Firebase Console (arquivo firestore.rules).';
+  }
+  if (msg.includes('database') && msg.includes('not found')) {
+    return 'Crie o banco em Firebase Console → Firestore Database → Criar banco de dados.';
+  }
+  return 'Não foi possível concluir agora. Verifique sua conexão e tente novamente.';
+}
+
+export async function checkUsernameAvailability(
+  rawUsername: string
+): Promise<{ status: 'available' | 'taken' | 'invalid' | 'error'; normalized: string; message?: string }> {
+  const validation = validateUsername(rawUsername);
+  if (!validation.valid) {
+    return { status: 'invalid', normalized: validation.normalized, message: validation.message };
+  }
+
+  try {
+    const snap = await getDoc(doc(db, 'usernames', validation.normalized));
+    if (snap.exists()) {
+      return {
+        status: 'taken',
+        normalized: validation.normalized,
+        message: `@${validation.normalized} já está em uso. Escolha outro nome!`,
+      };
+    }
+    return {
+      status: 'available',
+      normalized: validation.normalized,
+      message: `@${validation.normalized} está disponível!`,
+    };
+  } catch (error) {
+    return {
+      status: 'error',
+      normalized: validation.normalized,
+      message: formatFirebaseAuthError(error),
+    };
+  }
+}
+
+export interface RegisterResult {
+  firebaseUser: User;
+  profile: UserProfile;
+}
+
+export async function registerWithUsername(
+  rawUsername: string,
+  displayName: string,
+  password: string,
+  localPreferences?: Partial<UserProfile>
+): Promise<RegisterResult> {
+  const validation = validateUsername(rawUsername);
+  if (!validation.valid) {
+    throw new Error(validation.message || 'Nome de usuário inválido.');
+  }
+
+  const cleanDisplayName = (displayName.trim() || rawUsername.trim()).slice(0, 40);
+  if (!password || password.length < 6) {
+    throw new Error('A senha precisa ter pelo menos 6 caracteres.');
+  }
+
+  const usernameKey = validation.normalized;
+
+  // Fast pre-check before creating Auth account
+  try {
+    const existingClaim = await getDoc(doc(db, 'usernames', usernameKey));
+    if (existingClaim.exists()) {
+      throw new Error('USERNAME_TAKEN');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message === 'USERNAME_TAKEN') {
+      throw new Error('Esse nome de usuário já está em uso. Escolha outro nome!');
+    }
+    // Surface permission/setup errors clearly instead of silently creating orphaned auth accounts
+    throw new Error(formatFirebaseAuthError(err));
+  }
+
+  const syntheticEmail = usernameToSyntheticEmail(usernameKey);
+  const credential = await createUserWithEmailAndPassword(auth, syntheticEmail, password);
+  const firebaseUser = credential.user;
+
+  const profile: UserProfile = {
+    ...DEFAULT_USER,
+    theme: localPreferences?.theme || DEFAULT_USER.theme,
+    fontSize: localPreferences?.fontSize || DEFAULT_USER.fontSize,
+    avatar: localPreferences?.avatar || DEFAULT_USER.avatar,
+    soundEnabled: localPreferences?.soundEnabled ?? DEFAULT_USER.soundEnabled,
+    notificationsEnabled: localPreferences?.notificationsEnabled ?? DEFAULT_USER.notificationsEnabled,
+    budgetAlert90: localPreferences?.budgetAlert90 ?? DEFAULT_USER.budgetAlert90,
+    budgetAlert100: localPreferences?.budgetAlert100 ?? DEFAULT_USER.budgetAlert100,
+    id: firebaseUser.uid,
+    username: usernameKey,
+    name: cleanDisplayName,
+    email: localPreferences?.email || '',
+  };
+
+  try {
+    await runTransaction(db, async transaction => {
+      const claimRef = doc(db, 'usernames', usernameKey);
+      const claimSnap = await transaction.get(claimRef);
+      if (claimSnap.exists()) {
+        throw new Error('USERNAME_TAKEN');
+      }
+
+      transaction.set(claimRef, {
+        uid: firebaseUser.uid,
+        username: usernameKey,
+        displayName: cleanDisplayName,
+        createdAt: Date.now(),
+      });
+
+      const userRef = doc(db, 'users', firebaseUser.uid);
+      transaction.set(userRef, {
+        ...profile,
+        updatedAt: Date.now(),
+      });
+    });
+
+    await updateProfile(firebaseUser, { displayName: cleanDisplayName }).catch(() => {
+      // Optional metadata mirror
+    });
+
+    return { firebaseUser, profile };
+  } catch (err) {
+    // Roll back the freshly created Auth user if claiming the unique username failed
+    await deleteUser(firebaseUser).catch(() => {
+      // Ignore cleanup failure
+    });
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function loginWithUsername(
+  rawUsername: string,
+  password: string
+): Promise<RegisterResult> {
+  const validation = validateUsername(rawUsername);
+  if (!validation.valid) {
+    throw new Error(validation.message || 'Nome de usuário inválido.');
+  }
+  if (!password) {
+    throw new Error('Digite sua senha.');
+  }
+
+  const usernameKey = validation.normalized;
+  const syntheticEmail = usernameToSyntheticEmail(usernameKey);
+
+  try {
+    const credential = await signInWithEmailAndPassword(auth, syntheticEmail, password);
+    const firebaseUser = credential.user;
+
+    const profileSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
+    let profile: UserProfile;
+
+    if (profileSnap.exists()) {
+      const data = profileSnap.data() as Partial<UserProfile>;
+      profile = {
+        ...DEFAULT_USER,
+        ...data,
+        id: firebaseUser.uid,
+        username: data.username || usernameKey,
+        name: data.name || firebaseUser.displayName || usernameKey,
+      };
+    } else {
+      profile = {
+        ...DEFAULT_USER,
+        id: firebaseUser.uid,
+        username: usernameKey,
+        name: firebaseUser.displayName || usernameKey,
+      };
+    }
+
+    return { firebaseUser, profile };
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function syncClaimDisplayName(username: string, displayName: string): Promise<void> {
+  const normalized = normalizeUsername(username);
+  if (!normalized || !auth.currentUser) return;
+  try {
+    await updateDoc(doc(db, 'usernames', normalized), {
+      displayName: displayName.trim().slice(0, 40) || normalized,
+    });
+  } catch {
+    // Non-blocking metadata update
+  }
+}
+
+export async function logoutUser(): Promise<void> {
+  await signOut(auth);
+}
+
+export function subscribeAuthState(callback: (user: User | null) => void): () => void {
+  return onAuthStateChanged(auth, callback);
+}

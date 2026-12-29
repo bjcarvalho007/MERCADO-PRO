@@ -1,0 +1,6 @@
+{
+  "name": "MercadoPro — Lista Inteligente de Supermercado",
+  "description": "MercadoPro — Sua lista inteligente, suas compras sob controle. Organize suas compras presenciais, preços, orçamentos, modo supermercado e listas compartilhadas em família.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,415 @@
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { motion, AnimatePresence } from 'motion/react';
+import {
+  ShoppingCart,
+  User,
+  Lock,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  Sparkles,
+  Cloud,
+  ArrowRight,
+  X,
+  AlertTriangle,
+} from 'lucide-react';
+import {
+  checkUsernameAvailability,
+  loginWithUsername,
+  normalizeUsername,
+  registerWithUsername,
+  validateUsername,
+} from '../services/auth';
+import { UserProfile } from '../types';
+import { User as FirebaseUser } from 'firebase/auth';
+
+interface AuthGateModalProps {
+  isOpen: boolean;
+  initialMode?: 'register' | 'login';
+  localPreferences?: Partial<UserProfile>;
+  canDismiss?: boolean;
+  onDismiss?: () => void;
+  onAuthenticated: (firebaseUser: FirebaseUser, profile: UserProfile, isNewAccount: boolean) => void;
+}
+
+export const AuthGateModal: React.FC<AuthGateModalProps> = ({
+  isOpen,
+  initialMode = 'register',
+  localPreferences,
+  canDismiss = true,
+  onDismiss,
+  onAuthenticated,
+}) => {
+  const [mode, setMode] = useState<'register' | 'login'>(initialMode);
+  const [usernameInput, setUsernameInput] = useState('');
+  const [displayName, setDisplayName] = useState(localPreferences?.name || '');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [availability, setAvailability] = useState<{
+    status: 'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'error';
+    message?: string;
+    normalized?: string;
+  }>({ status: 'idle' });
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setErrorMessage(null);
+      setDisplayName(prev => prev || localPreferences?.name || '');
+    }
+  }, [isOpen, initialMode, localPreferences?.name]);
+
+  // Lock background scroll while modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [isOpen]);
+
+  // Debounced live unique username check (only on Criar Conta tab)
+  useEffect(() => {
+    if (!isOpen || mode !== 'register') {
+      setAvailability({ status: 'idle' });
+      return;
+    }
+
+    const trimmed = usernameInput.trim();
+    if (!trimmed) {
+      setAvailability({ status: 'idle' });
+      return;
+    }
+
+    const validation = validateUsername(trimmed);
+    if (!validation.valid) {
+      setAvailability({
+        status: 'invalid',
+        normalized: validation.normalized,
+        message: validation.message,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setAvailability({ status: 'checking', normalized: validation.normalized });
+
+    const timer = window.setTimeout(async () => {
+      const result = await checkUsernameAvailability(trimmed);
+      if (cancelled) return;
+      setAvailability({
+        status: result.status,
+        normalized: result.normalized,
+        message: result.message,
+      });
+    }, 420);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [usernameInput, mode, isOpen]);
+
+  if (!isOpen || typeof document === 'undefined') return null;
+
+  const normalizedPreview = normalizeUsername(usernameInput);
+  const canSubmit =
+    !isSubmitting &&
+    validateUsername(usernameInput).valid &&
+    password.length >= 6 &&
+    (mode === 'login' || availability.status !== 'taken');
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    const validation = validateUsername(usernameInput);
+    if (!validation.valid) {
+      setErrorMessage(validation.message || 'Escolha um nome de usuário válido.');
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMessage('A senha precisa ter pelo menos 6 caracteres.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      if (mode === 'register') {
+        const { firebaseUser, profile } = await registerWithUsername(
+          usernameInput,
+          displayName,
+          password,
+          localPreferences
+        );
+        onAuthenticated(firebaseUser, profile, true);
+      } else {
+        const { firebaseUser, profile } = await loginWithUsername(usernameInput, password);
+        onAuthenticated(firebaseUser, profile, false);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Não foi possível entrar agora. Tente novamente.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[150] w-screen h-dvh flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm overflow-y-auto"
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 20, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+        className="w-full max-w-md bg-white dark:bg-[#1D2521] rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-800 overflow-hidden my-auto"
+      >
+        {/* Top Brand Header */}
+        <div className="relative bg-gradient-to-br from-[#16A36A] via-[#12935E] to-[#0E774D] px-6 pt-6 pb-5 text-white">
+          {canDismiss && onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="Fechar"
+              className="absolute top-4 right-4 p-2 rounded-xl bg-white/15 hover:bg-white/25 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-xs flex items-center justify-center shadow-sm shrink-0">
+              <ShoppingCart className="w-6 h-6 text-white stroke-[2.5]" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-black text-xl tracking-tight">MERCADOPRO</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-white/20 px-2 py-0.5 rounded-full">
+                  <Cloud className="w-3 h-3" />
+                  Nuvem
+                </span>
+              </div>
+              <p className="text-xs text-emerald-50 mt-0.5 leading-snug">
+                Login fácil sem e-mail — seu nome é único e suas listas ficam salvas na nuvem.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="px-6 pt-5">
+          <div className="grid grid-cols-2 p-1 rounded-2xl bg-gray-100 dark:bg-gray-800/80 gap-1">
+            {[
+              { id: 'register' as const, label: 'Criar Conta' },
+              { id: 'login' as const, label: 'Já tenho conta' },
+            ].map(tab => {
+              const active = mode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setMode(tab.id);
+                    setErrorMessage(null);
+                  }}
+                  className={`relative py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                    active
+                      ? 'bg-white dark:bg-[#1D2521] text-[#16A36A] shadow-xs'
+                      : 'text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Form */}
+        <form onSubmit={handleSubmit} className="p-6 pt-4 space-y-4">
+          {/* Unique Username */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-gray-700 dark:text-gray-200">
+              Nome de usuário único <span className="text-[#16A36A]">*</span>
+            </label>
+            <div className="relative">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-[#16A36A] select-none">
+                @
+              </span>
+              <input
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={usernameInput}
+                onChange={e => {
+                  setUsernameInput(e.target.value);
+                  setErrorMessage(null);
+                }}
+                placeholder="ex: carlos_silva"
+                maxLength={24}
+                className="w-full pl-8 pr-10 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-hidden focus:border-[#16A36A] focus:ring-2 focus:ring-[#16A36A]/20"
+              />
+              {mode === 'register' && availability.status === 'checking' && (
+                <Loader2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 animate-spin" />
+              )}
+              {mode === 'register' && availability.status === 'available' && (
+                <CheckCircle2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#16A36A]" />
+              )}
+              {mode === 'register' &&
+                (availability.status === 'taken' || availability.status === 'invalid') && (
+                  <XCircle className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#E05252]" />
+                )}
+            </div>
+
+            {mode === 'register' && (
+              <div className="min-h-[1.25rem]">
+                {availability.status === 'checking' && (
+                  <p className="text-[11px] text-gray-400 font-medium">
+                    Verificando se @{availability.normalized} está livre...
+                  </p>
+                )}
+                {availability.status === 'available' && (
+                  <p className="text-[11px] text-[#16A36A] font-bold flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    <span>{availability.message}</span>
+                  </p>
+                )}
+                {(availability.status === 'taken' || availability.status === 'invalid') && (
+                  <p className="text-[11px] text-[#E05252] font-bold leading-snug">
+                    {availability.message}
+                  </p>
+                )}
+                {availability.status === 'error' && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold leading-snug">
+                    {availability.message}
+                  </p>
+                )}
+                {availability.status === 'idle' && normalizedPreview && (
+                  <p className="text-[11px] text-gray-400">
+                    Seu login será <strong>@{normalizedPreview}</strong>
+                  </p>
+                )}
+                {availability.status === 'idle' && !normalizedPreview && (
+                  <p className="text-[11px] text-gray-400">
+                    Não aceitamos nomes repetidos — escolha um nome exclusivo para você.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Display Name (register only) */}
+          <AnimatePresence initial={false}>
+            {mode === 'register' && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.18 }}
+                className="overflow-hidden"
+              >
+                <div className="space-y-1.5 pt-0.5">
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-200">
+                    Como quer ser chamado? <span className="text-gray-400 font-normal">(opcional)</span>
+                  </label>
+                  <div className="relative">
+                    <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    <input
+                      type="text"
+                      value={displayName}
+                      onChange={e => setDisplayName(e.target.value)}
+                      placeholder="Ex: Carlos Silva"
+                      maxLength={40}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-hidden focus:border-[#16A36A] focus:ring-2 focus:ring-[#16A36A]/20"
+                    />
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Simple Password / PIN */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-gray-700 dark:text-gray-200">
+              Senha rápida (mín. 6 caracteres) <span className="text-[#16A36A]">*</span>
+            </label>
+            <div className="relative">
+              <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={e => {
+                  setPassword(e.target.value);
+                  setErrorMessage(null);
+                }}
+                placeholder="Digite sua senha ou PIN (6+ dígitos)"
+                className="w-full pl-10 pr-11 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-hidden focus:border-[#16A36A] focus:ring-2 focus:ring-[#16A36A]/20"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(prev => !prev)}
+                aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <p className="text-[11px] text-gray-400 leading-snug">
+              Usamos essa senha apenas para proteger suas listas e permitir entrar em outro aparelho.
+            </p>
+          </div>
+
+          {errorMessage && (
+            <div className="p-3 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-[#E05252] dark:text-red-400 text-xs font-semibold flex items-start gap-2 leading-snug">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#16A36A] to-[#21B77A] hover:brightness-105 active:scale-98 disabled:opacity-45 disabled:pointer-events-none text-white text-sm font-extrabold shadow-lg shadow-[#16A36A]/25 transition flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{mode === 'register' ? 'Criando sua conta...' : 'Entrando...'}</span>
+              </>
+            ) : (
+              <>
+                <span>{mode === 'register' ? 'Criar Conta e Salvar na Nuvem' : 'Entrar no MercadoPro'}</span>
+                <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+              </>
+            )}
+          </button>
+
+          {canDismiss && onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="w-full py-2 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition cursor-pointer"
+            >
+              Continuar no modo local por enquanto
+            </button>
+          )}
+        </form>
+      </motion.div>
+    </div>,
+    document.body
+  );
+};
