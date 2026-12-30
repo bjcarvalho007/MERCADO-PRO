@@ -1,13 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { UserProfile, FontSizeScale } from '../types';
+import { UserProfile, FontSizeScale, SoundThemeId } from '../types';
 import { storageService } from '../services/storage';
-import { soundService } from '../services/audio';
+import { soundService, SOUND_THEMES } from '../services/audio';
+import {
+  getNotificationPermission,
+  requestNotificationPermission,
+  showSystemNotification,
+  NotificationPermissionState,
+} from '../services/notifications';
 import { applyFontSize, FONT_SIZE_OPTIONS } from '../services/theme';
-import { PWAInstallButton } from './PWAInstallButton';
 import { UserAvatar } from './UserAvatar';
 import { ConfirmModal } from './ConfirmModal';
+import { ChangePasswordCard } from './ChangePasswordCard';
 import { PRESET_AVATARS } from '../data/avatars';
 import { compressProfileImage, formatBytes } from '../utils/imageCompress';
 import { 
@@ -22,7 +28,6 @@ import {
   ShieldCheck, 
   Trash2, 
   Check, 
-  Smartphone,
   Save,
   Info,
   Camera,
@@ -37,7 +42,9 @@ import {
   RefreshCw,
   Eye,
   X,
-  Loader2
+  Loader2,
+  BellRing,
+  Music
 } from 'lucide-react';
 import { SyncState } from '../types';
 
@@ -76,7 +83,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [theme, setTheme] = useState(user.theme);
   const [fontSize, setFontSize] = useState<FontSizeScale>(user.fontSize || 'normal');
   const [soundEnabled, setSoundEnabled] = useState(user.soundEnabled);
+  const [soundTheme, setSoundTheme] = useState<SoundThemeId>(user.soundTheme || 'classic');
   const [notificationsEnabled, setNotificationsEnabled] = useState(user.notificationsEnabled);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
+    getNotificationPermission()
+  );
+  const [isTestingNotif, setIsTestingNotif] = useState(false);
   const [budgetAlert90, setBudgetAlert90] = useState(user.budgetAlert90);
   const [budgetAlert100, setBudgetAlert100] = useState(user.budgetAlert100);
 
@@ -104,10 +116,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setAvatar(user.avatar || 'avatar_cart');
     setTheme(user.theme);
     setSoundEnabled(user.soundEnabled);
+    setSoundTheme(user.soundTheme || 'classic');
     setNotificationsEnabled(user.notificationsEnabled);
     setBudgetAlert90(user.budgetAlert90);
     setBudgetAlert100(user.budgetAlert100);
-  }, [user.name, user.email, user.avatar, user.theme, user.soundEnabled, user.notificationsEnabled, user.budgetAlert90, user.budgetAlert100]);
+  }, [user.name, user.email, user.avatar, user.theme, user.soundEnabled, user.soundTheme, user.notificationsEnabled, user.budgetAlert90, user.budgetAlert100]);
 
   useEffect(() => {
     setFontSize(user.fontSize || 'normal');
@@ -173,11 +186,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       theme,
       fontSize,
       soundEnabled,
+      soundTheme,
       notificationsEnabled,
       budgetAlert90,
       budgetAlert100,
     };
     soundService.setEnabled(soundEnabled);
+    soundService.setTheme(soundTheme);
     applyFontSize(fontSize);
     onUpdateUser(updated);
 
@@ -399,6 +414,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Change Password & Security Card (when logged into cloud account) */}
+      {isCloudAuthenticated && (
+        <ChangePasswordCard
+          username={user.username}
+          userEmail={user.email}
+          soundEnabled={soundEnabled}
+        />
+      )}
 
       {/* Profile Card */}
       <div className="bg-white dark:bg-[#1D2521] border border-gray-100 dark:border-gray-800 rounded-3xl p-6 shadow-xs space-y-5">
@@ -630,25 +654,194 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {/* Preferences Toggles */}
           <div className="pt-2 space-y-3">
-            <label className="flex items-center justify-between p-3 rounded-2xl bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 cursor-pointer">
-              <div className="flex items-center gap-2.5">
-                <Volume2 className="w-4 h-4 text-[#16A36A]" />
-                <div>
-                  <span className="text-xs font-semibold text-gray-800 dark:text-gray-200 block">
-                    Sons da Interface & Haptics
-                  </span>
-                  <span className="text-[10px] text-gray-400">
-                    Feedback sonoro ao marcar itens no supermercado
+            <div className="p-3.5 rounded-2xl bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 space-y-3">
+              <label className="flex items-center justify-between cursor-pointer">
+                <div className="flex items-center gap-2.5">
+                  <Volume2 className="w-4 h-4 text-[#16A36A]" />
+                  <div>
+                    <span className="text-xs font-semibold text-gray-800 dark:text-gray-200 block">
+                      Sons da Interface & Haptics
+                    </span>
+                    <span className="text-[10px] text-gray-400">
+                      Feedback sonoro ao marcar itens e receber novidades na lista
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={soundEnabled}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    setSoundEnabled(checked);
+                    soundService.setEnabled(checked);
+                    if (checked) soundService.playPreview(soundTheme);
+                  }}
+                  className="w-4 h-4 text-[#16A36A] rounded-md focus:ring-[#16A36A]"
+                />
+              </label>
+
+              {/* Selectable Sound Themes */}
+              <div className={`pt-2.5 border-t border-gray-200/70 dark:border-gray-700/60 space-y-2 ${!soundEnabled ? 'opacity-55' : ''}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-gray-600 dark:text-gray-300 flex items-center gap-1.5">
+                    <Music className="w-3.5 h-3.5 text-[#16A36A]" />
+                    Escolha o som do app (toque para ouvir)
                   </span>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {SOUND_THEMES.map(themeOpt => {
+                    const isSelected = soundTheme === themeOpt.id;
+                    return (
+                      <button
+                        key={themeOpt.id}
+                        type="button"
+                        onClick={() => {
+                          setSoundTheme(themeOpt.id);
+                          soundService.setTheme(themeOpt.id);
+                          soundService.playPreview(themeOpt.id);
+                        }}
+                        className={`p-2.5 rounded-xl border-2 text-left transition active:scale-[0.98] flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'border-[#16A36A] bg-[#16A36A]/10 shadow-xs'
+                            : 'border-gray-200/80 dark:border-gray-700 bg-white dark:bg-[#1D2521] hover:border-[#16A36A]/45'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: themeOpt.accentColor }}
+                            />
+                            <span className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                              {themeOpt.name}
+                            </span>
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 shrink-0">
+                              {themeOpt.tag}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-gray-500 dark:text-gray-400 block mt-0.5 truncate">
+                            {themeOpt.description}
+                          </span>
+                        </div>
+
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition ${
+                            isSelected
+                              ? 'bg-[#16A36A] text-white'
+                              : 'bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-300'
+                          }`}
+                          title="Ouvir prévia"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <input
-                type="checkbox"
-                checked={soundEnabled}
-                onChange={e => setSoundEnabled(e.target.checked)}
-                className="w-4 h-4 text-[#16A36A] rounded-md focus:ring-[#16A36A]"
-              />
-            </label>
+            </div>
+
+            {/* Lock-Screen & Background Push/System Notifications */}
+            <div className="p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/25 border border-[#16A36A]/30 space-y-2.5">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <BellRing className="w-4 h-4 text-[#16A36A] shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-gray-900 dark:text-white block">
+                      Notificar com tela apagada / bloqueada
+                    </span>
+                    <span className="text-[10px] text-gray-500 dark:text-gray-400 block leading-snug">
+                      Mostra alerta do sistema com som e vibração quando alguém adicionar itens na lista compartilhada
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={notificationsEnabled}
+                  onChange={async e => {
+                    const checked = e.target.checked;
+                    setNotificationsEnabled(checked);
+                    if (checked && notifPermission === 'default') {
+                      const nextPerm = await requestNotificationPermission();
+                      setNotifPermission(nextPerm);
+                    }
+                  }}
+                  className="w-4 h-4 text-[#16A36A] rounded-md focus:ring-[#16A36A] shrink-0"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span
+                  className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                    notifPermission === 'granted'
+                      ? 'bg-[#16A36A]/15 text-[#16A36A]'
+                      : notifPermission === 'denied'
+                      ? 'bg-red-500/15 text-[#E05252]'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {notifPermission === 'granted'
+                    ? 'Permissão ativa no aparelho'
+                    : notifPermission === 'denied'
+                    ? 'Bloqueado no navegador'
+                    : notifPermission === 'unsupported'
+                    ? 'Navegador sem suporte a alertas'
+                    : 'Aguardando permissão'}
+                </span>
+
+                {notifPermission !== 'granted' && notifPermission !== 'unsupported' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const perm = await requestNotificationPermission();
+                      setNotifPermission(perm);
+                      if (perm === 'granted') {
+                        setNotificationsEnabled(true);
+                        soundService.playPreview(soundTheme);
+                        await showSystemNotification({
+                          title: 'MercadoPro — Alertas ativos!',
+                          body: 'Agora você recebe avisos com som quando alguém mexer na sua lista.',
+                          tag: 'mp-notif-enabled',
+                        });
+                      } else if (perm === 'denied') {
+                        showError('Ative as notificações nas configurações do navegador/site.');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-[11px] font-bold transition active:scale-95 cursor-pointer"
+                  >
+                    Ativar Notificações com Som
+                  </button>
+                )}
+
+                {notifPermission === 'granted' && (
+                  <button
+                    type="button"
+                    disabled={isTestingNotif}
+                    onClick={async () => {
+                      setIsTestingNotif(true);
+                      soundService.playPreview(soundTheme);
+                      const ok = await showSystemNotification({
+                        title: 'MercadoPro — Teste de Alerta',
+                        body: 'Alguém adicionou "Café torrado" na sua lista compartilhada!',
+                        tag: `mp-test-${Date.now()}`,
+                      });
+                      setIsTestingNotif(false);
+                      if (!ok) {
+                        showError('Não foi possível exibir o alerta do sistema neste modo.');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#1D2521] border border-[#16A36A]/40 text-[#16A36A] hover:bg-[#16A36A]/10 text-[11px] font-bold transition active:scale-95 cursor-pointer disabled:opacity-60"
+                  >
+                    Testar Alerta
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[10px] text-gray-500 dark:text-gray-400 leading-snug">
+                Dica: instale o app na tela inicial e mantenha o volume de notificações ativo para ouvir o alerta mesmo com o celular bloqueado. (Se o app for totalmente fechado pelo sistema, o iOS/Android exige serviço de push externo.)
+              </p>
+            </div>
 
             <label className="flex items-center justify-between p-3 rounded-2xl bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800 cursor-pointer">
               <div className="flex items-center gap-2.5">
@@ -711,20 +904,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </AnimatePresence>
           </motion.button>
         </form>
-      </div>
-
-      {/* PWA & Mobile Installation Section */}
-      <div className="bg-white dark:bg-[#1D2521] border border-gray-100 dark:border-gray-800 rounded-3xl p-6 shadow-xs space-y-3">
-        <div className="flex items-center gap-2 text-gray-900 dark:text-white font-bold text-sm">
-          <Smartphone className="w-4 h-4 text-[#16A36A]" />
-          <span>Aplicativo no Celular (PWA)</span>
-        </div>
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          O MercadoPro é um PWA (Progressive Web App). Você pode adicioná-lo à tela inicial do seu celular Android ou iPhone para usá-lo em tela cheia sem internet.
-        </p>
-        <div className="pt-1">
-          <PWAInstallButton />
-        </div>
       </div>
 
       {/* Help & Tutorial Section */}

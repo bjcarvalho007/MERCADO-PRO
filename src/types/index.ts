@@ -114,6 +114,8 @@ export interface ActivityLogItem {
 
 export type FontSizeScale = 'small' | 'normal' | 'large' | 'xlarge';
 
+export type SoundThemeId = 'classic' | 'crystal' | 'bell' | 'pop' | 'retro' | 'alert';
+
 export interface UserProfile {
   id: string;
   username?: string;
@@ -125,6 +127,7 @@ export interface UserProfile {
   defaultUnit: UnitType;
   notificationsEnabled: boolean;
   soundEnabled: boolean;
+  soundTheme?: SoundThemeId;
   budgetAlert50: boolean;
   budgetAlert75: boolean;
   budgetAlert90: boolean;

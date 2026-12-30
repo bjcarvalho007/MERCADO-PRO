@@ -4,6 +4,12 @@ import { User as FirebaseUser } from 'firebase/auth';
 import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem } from './types';
 import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST } from './services/storage';
 import { soundService } from './services/audio';
+import {
+  registerServiceWorker,
+  showSystemNotification,
+  subscribeNotificationNavigation,
+  isAppHiddenOrBackground,
+} from './services/notifications';
 import { testFirestoreConnection } from './services/firebase';
 import { subscribeAuthState, logoutUser, syncClaimDisplayName } from './services/auth';
 import {
@@ -45,6 +51,8 @@ import { FaqGuideModal } from './components/FaqGuideModal';
 import { AppStartupIntro } from './components/AppStartupIntro';
 import { GuidedTourOverlay } from './components/GuidedTourOverlay';
 import { AuthGateModal } from './components/AuthGateModal';
+import { SharedActivityCelebration, SharedCelebrationEvent } from './components/SharedActivityCelebration';
+import { FloatingInstallMascot } from './components/FloatingInstallMascot';
 import { Bell, Check, Users, Sparkles, X } from 'lucide-react';
 
 import { applyTheme, applyFontSize, ThemeMode, FontSizeScale } from './services/theme';
@@ -175,21 +183,63 @@ export default function App() {
     storageService.saveLists(merged);
   }, []);
 
-  // Live Family Notification Toast
-  const [familyToast, setFamilyToast] = useState<{
-    userName: string;
-    avatar: string;
-    message: string;
-  } | null>(null);
+  // Live Family Celebration Overlay
+  const [familyToast, setFamilyToast] = useState<SharedCelebrationEvent | null>(null);
 
-  const triggerFamilyToast = useCallback((userName: string, avatar: string, message: string) => {
-    soundService.playAddSound();
-    setFamilyToast({ userName, avatar, message });
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      setFamilyToast(null);
-    }, 4500);
-  }, []);
+  const triggerFamilyToast = useCallback(
+    (
+      userName: string,
+      avatar: string,
+      message: string,
+      meta?: {
+        listId?: string;
+        listName?: string;
+        action?: ActivityLogItem['action'];
+        sendSystemNotif?: boolean;
+      }
+    ) => {
+      const action = meta?.action;
+      if (action) {
+        soundService.playPartnerEventSound(action);
+      } else {
+        soundService.playAddSound();
+      }
+
+      setFamilyToast({
+        id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        userName,
+        avatar,
+        message,
+        listId: meta?.listId,
+        listName: meta?.listName,
+        action,
+        timestamp: Date.now(),
+      });
+
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => {
+        setFamilyToast(null);
+      }, 5500);
+
+      // Show native OS notification with sound/vibration (appears on lock screen when app is in background or screen is off)
+      if (
+        meta?.sendSystemNotif &&
+        userRef.current.notificationsEnabled &&
+        isAppHiddenOrBackground()
+      ) {
+        const title = meta.listName
+          ? `${userName} • ${meta.listName}`
+          : `${userName} no MercadoPro`;
+        showSystemNotification({
+          title,
+          body: message,
+          listId: meta.listId,
+          tag: meta.listId ? `mp-list-${meta.listId}` : `mp-evt-${Date.now()}`,
+        });
+      }
+    },
+    []
+  );
 
   // Track browser online/offline transitions in real time
   useEffect(() => {
@@ -363,7 +413,7 @@ export default function App() {
               .map(s => (s as string).toLowerCase())
           );
 
-          const newlySeen: ActivityLogItem[] = [];
+          const newlySeen: Array<{ act: ActivityLogItem; listId: string; listName: string }> = [];
           sharedData.forEach(list => {
             (list.recentActivity || []).forEach(act => {
               if (!act?.id || seenActivityIdsRef.current.has(act.id)) return;
@@ -371,14 +421,26 @@ export default function App() {
               const isRecent = Date.now() - (act.timestamp || 0) < 120000;
               const isFromMe = myNames.has((act.userName || '').trim().toLowerCase());
               if (isRecent && !isFromMe) {
-                newlySeen.push(act);
+                newlySeen.push({ act, listId: list.id, listName: list.name });
               }
             });
           });
 
           if (newlySeen.length > 0) {
-            const latest = newlySeen.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
-            triggerFamilyToast(latest.userName, latest.userAvatar, latest.details);
+            const latest = newlySeen.sort(
+              (a, b) => (b.act.timestamp || 0) - (a.act.timestamp || 0)
+            )[0];
+            triggerFamilyToast(
+              latest.act.userName,
+              latest.act.userAvatar,
+              latest.act.details,
+              {
+                listId: latest.listId,
+                listName: latest.listName,
+                action: latest.act.action,
+                sendSystemNotif: true,
+              }
+            );
           }
         }
 
@@ -602,6 +664,41 @@ export default function App() {
   useEffect(() => {
     applyFontSize((user.fontSize || 'normal') as FontSizeScale);
   }, [user.fontSize]);
+
+  // Sync user's selected sound theme & enabled preference
+  useEffect(() => {
+    soundService.setEnabled(user.soundEnabled);
+    soundService.setTheme(user.soundTheme || 'classic');
+  }, [user.soundEnabled, user.soundTheme]);
+
+  // Register Service Worker for background/lock-screen notifications & handle notification taps
+  useEffect(() => {
+    registerServiceWorker();
+
+    const unsub = subscribeNotificationNavigation(listId => {
+      setIsSupermarketMode(false);
+      setActiveTab('lists');
+      setSelectedListId(listId);
+    });
+
+    if (typeof window !== 'undefined' && window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      const openListId = params.get('openList');
+      if (openListId) {
+        setActiveTab('lists');
+        setSelectedListId(openListId);
+        params.delete('openList');
+        const nextSearch = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + (nextSearch ? `?${nextSearch}` : '') + window.location.hash
+        );
+      }
+    }
+
+    return unsub;
+  }, []);
 
   const handleToggleTheme = () => {
     // Cycle light -> dark -> system -> light
@@ -1125,6 +1222,16 @@ export default function App() {
           onReplayIntro={() => setShowStartupIntro(true)}
         />
 
+        {/* SUPER CELEBRATION OVERLAY IN SUPERMARKET MODE */}
+        <SharedActivityCelebration
+          event={familyToast}
+          onClose={() => setFamilyToast(null)}
+          onOpenList={listId => {
+            setIsSupermarketMode(false);
+            navigateToTab('lists', listId);
+          }}
+        />
+
         {/* TIME-OF-DAY ANIMATED STARTUP INTRO */}
         {showStartupIntro && (
           <AppStartupIntro
@@ -1143,31 +1250,12 @@ export default function App() {
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />
 
-      {/* Real-Time Family Notification Toast */}
-      {familyToast && (
-        <div className="fixed top-4 right-4 z-[145] max-w-sm w-[calc(100%-2rem)] flex items-center gap-3 p-3.5 bg-white dark:bg-[#1D2521] border-2 border-[#16A36A] rounded-2xl shadow-xl shadow-[#16A36A]/20 animate-in fade-in slide-in-from-top-4 duration-300">
-          <UserAvatar
-            avatar={familyToast.avatar}
-            name={familyToast.userName}
-            size="sm"
-            animated={false}
-          />
-          <div className="flex-1 min-w-0">
-            <span className="text-[11px] font-bold text-[#16A36A] block leading-tight truncate">
-              {familyToast.userName} • ao vivo
-            </span>
-            <span className="text-xs font-semibold text-gray-800 dark:text-gray-200 block break-words leading-snug">
-              {familyToast.message}
-            </span>
-          </div>
-          <button
-            onClick={() => setFamilyToast(null)}
-            className="p-1 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {/* Super Real-Time Shared List Celebration Animation */}
+      <SharedActivityCelebration
+        event={familyToast}
+        onClose={() => setFamilyToast(null)}
+        onOpenList={listId => navigateToTab('lists', listId)}
+      />
 
       {/* Main Responsive App Layout */}
       <div className="flex-1 md:pl-64 flex flex-col">
@@ -1437,6 +1525,9 @@ export default function App() {
         }}
         onAuthenticated={handleAuthenticated}
       />
+
+      {/* FLOATING INSTALL MASCOT (ONLY SHOWN WHEN APP IS NOT INSTALLED) */}
+      {!showStartupIntro && <FloatingInstallMascot />}
 
       {/* TIME-OF-DAY ANIMATED STARTUP INTRO (Runs every time the app is launched) */}
       {showStartupIntro && (

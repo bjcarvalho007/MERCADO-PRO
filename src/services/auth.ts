@@ -3,6 +3,10 @@ import {
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
+  updatePassword,
+  reauthenticateWithCredential,
+  EmailAuthProvider,
+  sendPasswordResetEmail,
   deleteUser,
   onAuthStateChanged,
   User,
@@ -57,6 +61,12 @@ export function formatFirebaseAuthError(error: unknown): string {
   }
   if (code === 'auth/weak-password') {
     return 'A senha precisa ter pelo menos 6 caracteres.';
+  }
+  if (code === 'auth/requires-recent-login') {
+    return 'Por segurança, confirme sua senha atual ou entre novamente na conta para alterar a senha.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Digite um endereço de e-mail válido.';
   }
   if (code === 'auth/too-many-requests') {
     return 'Muitas tentativas seguidas. Aguarde um instante e tente novamente.';
@@ -264,6 +274,63 @@ export async function syncClaimDisplayName(username: string, displayName: string
   } catch {
     // Non-blocking metadata update
   }
+}
+
+export async function changeUserPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Entre na sua conta para alterar a senha.');
+  }
+  if (!currentPassword) {
+    throw new Error('Digite sua senha atual.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('A nova senha precisa ter pelo menos 6 caracteres.');
+  }
+  if (currentPassword === newPassword) {
+    throw new Error('A nova senha deve ser diferente da senha atual.');
+  }
+
+  try {
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+    await updatePassword(user, newPassword);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+      throw new Error('Senha atual incorreta. Confira e tente novamente.');
+    }
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function sendRealPasswordResetEmail(rawEmail: string): Promise<void> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Digite um e-mail válido (ex: voce@email.com).');
+  }
+  if (email.endsWith(`@${SYNTHETIC_DOMAIN}`)) {
+    throw new Error('Informe seu e-mail pessoal real, não o @usuário interno.');
+  }
+
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    // Keep generic behavior for user-not-found to prevent account enumeration
+    if (code === 'auth/user-not-found') {
+      return;
+    }
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export function isSyntheticAuthEmail(): boolean {
+  const email = auth.currentUser?.email || '';
+  return email.endsWith(`@${SYNTHETIC_DOMAIN}`);
 }
 
 export async function logoutUser(): Promise<void> {

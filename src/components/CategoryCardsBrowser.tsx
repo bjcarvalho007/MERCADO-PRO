@@ -68,6 +68,7 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
   const [newCatName, setNewCatName] = useState('');
   const [newCatColor, setNewCatColor] = useState(CUSTOM_CATEGORY_COLORS[0]);
   const [newCatIcon, setNewCatIcon] = useState(CUSTOM_CATEGORY_ICONS[0]);
+  const [newCatError, setNewCatError] = useState<string | null>(null);
 
   useEffect(() => {
     setAllCategories(getAllCategories());
@@ -75,6 +76,21 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
       setAllCategories(getAllCategories());
     });
   }, []);
+
+  useEffect(() => {
+    if (!isNewCatModalOpen) return;
+    setNewCatError(null);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsNewCatModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isNewCatModalOpen]);
 
   const activeCategoryId =
     selectedCategoryId !== undefined ? selectedCategoryId : internalCategoryId;
@@ -104,11 +120,23 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
 
   const handleCreateCategory = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCatName.trim()) return;
-    const created = addCustomCategory(newCatName.trim(), newCatColor, newCatIcon);
+    const cleaned = newCatName.trim();
+    if (!cleaned) {
+      setNewCatError('Digite um nome para a categoria.');
+      return;
+    }
+    const alreadyExists = getAllCategories().some(
+      c => c.name.toLowerCase() === cleaned.toLowerCase()
+    );
+    if (alreadyExists) {
+      setNewCatError('Já existe uma categoria com esse nome.');
+      return;
+    }
+    const created = addCustomCategory(cleaned, newCatColor, newCatIcon);
     soundService.playSuccessSound();
     setAllCategories(getAllCategories());
     setNewCatName('');
+    setNewCatError(null);
     setIsNewCatModalOpen(false);
     setActiveCategoryId(created.id);
   };
@@ -386,6 +414,7 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
 
   // VIEW A: COMPACT CATEGORY CARDS + UPFRONT FAVORITES (in picker mode)
   return (
+    <>
     <AnimatePresence mode="wait" initial={false}>
       {activeCategoryId ? (
         renderOpenedCategory(activeCategoryId)
@@ -581,8 +610,9 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
       )}
     </motion.div>
       )}
+    </AnimatePresence>
 
-      {/* Create Custom Category Modal */}
+      {/* Create Custom Category Modal (rendered OUTSIDE AnimatePresence so mode="wait" never blocks it) */}
       {typeof document !== 'undefined' &&
         isNewCatModalOpen &&
         createPortal(
@@ -620,13 +650,20 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
                   <input
                     type="text"
                     value={newCatName}
-                    onChange={e => setNewCatName(e.target.value)}
+                    onChange={e => {
+                      setNewCatName(e.target.value);
+                      if (newCatError) setNewCatError(null);
+                    }}
                     placeholder="Ex: Churrasco, Suplementos, Farmácia..."
                     maxLength={40}
                     autoFocus
-                    required
                     className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 rounded-xl text-sm font-semibold text-gray-900 dark:text-white focus:outline-hidden focus:border-[#16A36A]"
                   />
+                  {newCatError && (
+                    <p className="text-[11px] font-bold text-[#E05252] mt-1">
+                      {newCatError}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -693,6 +730,6 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
           </div>,
           document.body
         )}
-    </AnimatePresence>
+    </>
   );
 };

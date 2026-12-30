@@ -28,6 +28,7 @@ export const DEFAULT_USER: UserProfile = {
   defaultUnit: 'un',
   notificationsEnabled: true,
   soundEnabled: true,
+  soundTheme: 'classic',
   budgetAlert50: true,
   budgetAlert75: true,
   budgetAlert90: true,
