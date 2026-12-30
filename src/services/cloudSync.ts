@@ -218,11 +218,13 @@ export async function deleteListFromCloud(uid: string, list: Pick<ShoppingList, 
   const path = list.isShared ? `sharedLists/${list.id}` : `users/${uid}/lists/${list.id}`;
   try {
     if (list.isShared) {
-      if (list.ownerId === uid || !list.ownerId || list.ownerId === 'usr_me') {
-        await deleteDoc(doc(db, 'sharedLists', list.id));
-        if (list.inviteCode) {
-          deleteDoc(doc(db, 'invites', normalizeInviteCode(list.inviteCode))).catch(() => {});
-        }
+      const isCreator = list.ownerId === uid || !list.ownerId || list.ownerId === 'usr_me';
+      if (!isCreator) {
+        throw new Error('NOT_LIST_OWNER');
+      }
+      await deleteDoc(doc(db, 'sharedLists', list.id));
+      if (list.inviteCode) {
+        deleteDoc(doc(db, 'invites', normalizeInviteCode(list.inviteCode))).catch(() => {});
       }
       // Also clean up any stray private doc
       await deleteDoc(doc(db, 'users', uid, 'lists', list.id)).catch(() => {});
@@ -230,6 +232,9 @@ export async function deleteListFromCloud(uid: string, list: Pick<ShoppingList, 
       await deleteDoc(doc(db, 'users', uid, 'lists', list.id));
     }
   } catch (error) {
+    if (error instanceof Error && error.message === 'NOT_LIST_OWNER') {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

@@ -135,6 +135,7 @@ export default function App() {
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [listToDelete, setListToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [deleteAlert, setDeleteAlert] = useState<{ title: string; message: string } | null>(null);
 
   // App Startup Animated Intro (Runs every time the app is opened/initiated)
   const [showStartupIntro, setShowStartupIntro] = useState(true);
@@ -925,34 +926,118 @@ export default function App() {
     }
   };
 
+  const isListCreator = (list: ShoppingList, currentUid?: string | null): boolean => {
+    if (!list.isShared) return true;
+    if (!list.ownerId || list.ownerId === 'usr_me') return true;
+    if (currentUid && list.ownerId === currentUid) return true;
+    return false;
+  };
+
+  const getListCreatorName = (list: ShoppingList): string => {
+    const fromOwnerField = list.ownerName?.trim();
+    if (fromOwnerField) return fromOwnerField;
+    const ownerMember = (list.members || []).find(
+      m => m.id === list.ownerId || m.role === 'owner'
+    );
+    return ownerMember?.name?.trim() || 'outro usuário';
+  };
+
   const handleDeleteList = (listId: string) => {
-    const target = lists.find(l => l.id === listId);
-    if (target) {
-      setListToDelete({ id: target.id, name: target.name });
+    const target = storageService.getListById(listId) || lists.find(l => l.id === listId);
+    if (!target) return;
+
+    const currentUid = firebaseUser?.uid || userRef.current.id;
+    if (!isListCreator(target, currentUid)) {
+      const creatorName = getListCreatorName(target);
+      setDeleteAlert({
+        title: 'Somente quem criou pode apagar',
+        message: `Esta lista compartilhada ("${target.name}") foi criada por ${creatorName}. Apenas quem criou a lista tem permissão para apagá-la.`,
+      });
+      return;
     }
+
+    setListToDelete({ id: target.id, name: target.name });
   };
 
   const handleConfirmDeleteList = () => {
     if (!listToDelete) return;
     const deletedId = listToDelete.id;
-    const targetList = lists.find(l => l.id === deletedId);
+    const targetList = storageService.getListById(deletedId) || lists.find(l => l.id === deletedId);
+    const currentUid = firebaseUser?.uid || userRef.current.id;
+
+    if (targetList && !isListCreator(targetList, currentUid)) {
+      const creatorName = getListCreatorName(targetList);
+      setListToDelete(null);
+      setDeleteAlert({
+        title: 'Somente quem criou pode apagar',
+        message: `Esta lista compartilhada ("${targetList.name}") foi criada por ${creatorName}. Apenas quem criou a lista tem permissão para apagá-la.`,
+      });
+      return;
+    }
+
+    // Keep ref snapshots in sync immediately so concurrent realtime snapshots don't resurrect the deleted list
+    privateListsRef.current = privateListsRef.current.filter(l => l.id !== deletedId);
+    sharedListsRef.current = sharedListsRef.current.filter(l => l.id !== deletedId);
     storageService.deleteList(deletedId);
     setLists(storageService.getLists());
-    if (firebaseUser && targetList) {
-      runCloudTask(() =>
-        deleteListFromCloud(firebaseUser.uid, {
-          id: targetList.id,
-          isShared: targetList.isShared,
-          inviteCode: targetList.inviteCode,
-          ownerId: targetList.ownerId,
-        })
-      );
-    }
+
     if (selectedListId === deletedId) {
       setSelectedListId(null);
     }
-    soundService.playSuccessSound();
     setListToDelete(null);
+
+    if (firebaseUser && targetList) {
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      setSyncState(isOffline ? 'offline' : 'syncing');
+      deleteListFromCloud(firebaseUser.uid, {
+        id: targetList.id,
+        isShared: targetList.isShared,
+        inviteCode: targetList.inviteCode,
+        ownerId: targetList.ownerId,
+      })
+        .then(() => {
+          recomputeSyncState();
+          soundService.playSuccessSound();
+        })
+        .catch(err => {
+          console.error('MercadoPro delete list error:', err);
+          // Roll back local removal so the UI matches Firestore truth
+          if (targetList.isShared) {
+            sharedListsRef.current = [
+              targetList,
+              ...sharedListsRef.current.filter(l => l.id !== targetList.id),
+            ];
+          } else {
+            privateListsRef.current = [
+              targetList,
+              ...privateListsRef.current.filter(l => l.id !== targetList.id),
+            ];
+          }
+          mergeAndApplyLists();
+
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const isPermissionIssue =
+            errMsg.includes('NOT_LIST_OWNER') ||
+            errMsg.includes('permission-denied') ||
+            errMsg.includes('Missing or insufficient permissions');
+
+          if (isPermissionIssue) {
+            const creatorName = getListCreatorName(targetList);
+            setDeleteAlert({
+              title: 'Somente quem criou pode apagar',
+              message: `Esta lista compartilhada ("${targetList.name}") foi criada por ${creatorName}. Apenas quem criou a lista tem permissão para apagá-la.`,
+            });
+          } else {
+            setDeleteAlert({
+              title: 'Não foi possível apagar agora',
+              message: 'Verifique sua conexão com a internet e tente excluir a lista novamente.',
+            });
+          }
+          setSyncState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+        });
+    } else {
+      soundService.playSuccessSound();
+    }
   };
 
   const handleArchiveList = (listId: string) => {
@@ -1606,6 +1691,18 @@ export default function App() {
         cancelText="Cancelar"
         onConfirm={handleConfirmDeleteList}
         onClose={() => setListToDelete(null)}
+      />
+
+      {/* DELETE PERMISSION / ERROR ALERT MODAL */}
+      <ConfirmModal
+        isOpen={Boolean(deleteAlert)}
+        title={deleteAlert?.title || 'Aviso'}
+        description={deleteAlert?.message || ''}
+        confirmText="Entendi"
+        hideCancel={true}
+        isDestructive={true}
+        onConfirm={() => setDeleteAlert(null)}
+        onClose={() => setDeleteAlert(null)}
       />
 
       {/* ANIMATED INTRO / STEP-BY-STEP NEW USER GUIDE */}

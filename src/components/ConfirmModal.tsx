@@ -9,6 +9,7 @@ interface ConfirmModalProps {
   confirmText?: string;
   cancelText?: string;
   isDestructive?: boolean;
+  hideCancel?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -20,6 +21,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   confirmText = 'Confirmar',
   cancelText = 'Cancelar',
   isDestructive = true,
+  hideCancel = false,
   onConfirm,
   onClose,
 }) => {
@@ -92,13 +94,15 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         </div>
 
         <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-3 px-4 rounded-2xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-sm font-semibold hover:bg-gray-200 dark:hover:bg-gray-700 active:scale-95 transition"
-          >
-            {cancelText}
-          </button>
+          {!hideCancel && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 py-3 px-4 rounded-2xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-sm font-semibold hover:bg-gray-200 dark:hover:bg-gray-700 active:scale-95 transition"
+            >
+              {cancelText}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -111,7 +115,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                 : 'bg-[#16A36A] hover:bg-[#128757] shadow-[#16A36A]/30'
             }`}
           >
-            {isDestructive && <Trash2 className="w-4 h-4 shrink-0" />}
+            {isDestructive && !hideCancel && <Trash2 className="w-4 h-4 shrink-0" />}
             <span>{confirmText}</span>
           </button>
         </div>
