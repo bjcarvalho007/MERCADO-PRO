@@ -17,6 +17,12 @@ import {
   Circle,
 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
+import {
+  HistorySpendingChart,
+  HistoryGranularity,
+  PeriodBucket,
+  getPeriodKeyForItem,
+} from './HistorySpendingChart';
 
 interface HistoryViewProps {
   history: ShoppingHistoryRecord[];
@@ -101,6 +107,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [recordToDelete, setRecordToDelete] = useState<ShoppingHistoryRecord | null>(null);
+  const [granularity, setGranularity] = useState<HistoryGranularity>('month');
+  const [selectedPeriod, setSelectedPeriod] = useState<PeriodBucket | null>(null);
 
   const listsById = useMemo(() => {
     const map = new Map<string, ShoppingList>();
@@ -136,7 +144,24 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     return val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
 
+  const analyticsItems = useMemo(
+    () =>
+      resolvedAll.map(r => ({
+        id: r.record.id,
+        date: r.record.date,
+        completedAt: r.record.completedAt,
+        totalPaid: r.totalPaid,
+        plannedBudget: r.plannedBudget,
+        itemCount: r.itemCount,
+      })),
+    [resolvedAll]
+  );
+
   const filtered = resolvedAll.filter(({ record, items }) => {
+    if (selectedPeriod) {
+      const key = getPeriodKeyForItem(record.date, record.completedAt, granularity);
+      if (key !== selectedPeriod.key) return false;
+    }
     if (!searchTerm.trim()) return true;
     const q = searchTerm.toLowerCase();
     return (
@@ -215,6 +240,42 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </span>
         </div>
       </div>
+
+      {/* Interactive Spending Variation Chart (Semana / Mês / Ano) */}
+      {resolvedAll.length > 0 && (
+        <HistorySpendingChart
+          items={analyticsItems}
+          selectedPeriodKey={selectedPeriod?.key || null}
+          granularity={granularity}
+          onGranularityChange={next => {
+            setGranularity(next);
+            setSelectedPeriod(null);
+          }}
+          onSelectPeriod={setSelectedPeriod}
+        />
+      )}
+
+      {/* Active Period Filter Banner */}
+      {selectedPeriod && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-[#16A36A]/10 border border-[#16A36A]/35 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-gray-800 dark:text-gray-100">
+            <Calendar className="w-4 h-4 text-[#16A36A] shrink-0" />
+            <span>
+              Exibindo compras de <strong>{selectedPeriod.fullLabel}</strong> ({filtered.length}{' '}
+              {filtered.length === 1 ? 'compra' : 'compras'} •{' '}
+              <strong className="text-[#16A36A]">{formatCurrency(selectedPeriod.totalPaid)}</strong>)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelectedPeriod(null)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white dark:bg-[#1D2521] border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 text-[11px] font-bold hover:bg-gray-50 cursor-pointer"
+          >
+            <X className="w-3 h-3" />
+            Mostrar todas
+          </button>
+        </div>
+      )}
 
       {/* Search Input */}
       <div className="relative">
