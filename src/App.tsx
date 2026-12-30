@@ -11,7 +11,7 @@ import {
   isAppHiddenOrBackground,
 } from './services/notifications';
 import { testFirestoreConnection } from './services/firebase';
-import { subscribeAuthState, logoutUser, syncClaimDisplayName } from './services/auth';
+import { subscribeAuthState, logoutUser, syncClaimDisplayName, isValidRealEmail } from './services/auth';
 import {
   pushProfileToCloud,
   pushListToCloud,
@@ -380,13 +380,19 @@ export default function App() {
       onProfile: (profile, hasPendingWrites) => {
         pendingFlagsRef.current.profile = hasPendingWrites;
         if (profile) {
+          const authEmail = firebaseUser.email && isValidRealEmail(firebaseUser.email) ? firebaseUser.email : '';
+          const shouldSyncAuthEmail = Boolean(authEmail && profile.email !== authEmail);
           const mergedProfile: UserProfile = {
             ...DEFAULT_USER,
             ...profile,
             id: uid,
+            email: authEmail || profile.email || '',
           };
           setUser(mergedProfile);
           storageService.saveUserProfile(mergedProfile);
+          if (shouldSyncAuthEmail) {
+            pushProfileToCloud(uid, mergedProfile).catch(() => {});
+          }
         }
         recomputeSyncState();
       },
@@ -645,6 +651,22 @@ export default function App() {
   const handleAccountDeleted = () => {
     clearLocalSessionState();
     triggerFamilyToast('MercadoPro', 'avatar_cart', 'Sua conta foi excluída permanentemente.');
+  };
+
+  const handleEmailReloginRequired = async (newEmail: string) => {
+    try {
+      await logoutUser();
+    } catch {
+      // Ignore logout errors if token already expired
+    }
+    clearLocalSessionState();
+    triggerFamilyToast(
+      'E-mail confirmado!',
+      'avatar_cart',
+      newEmail
+        ? `Entre agora com ${newEmail} e sua senha.`
+        : 'Entre agora usando seu novo e-mail e sua senha.'
+    );
   };
 
   const handleStartupIntroFinish = () => {
@@ -1424,6 +1446,7 @@ export default function App() {
                   onOpenAuth={() => setIsAuthModalOpen(true)}
                   onLogout={handleLogout}
                   onAccountDeleted={handleAccountDeleted}
+                  onEmailReloginRequired={handleEmailReloginRequired}
                   onForceSync={() => {
                     if (firebaseUser) {
                       hydrateFromCloud(firebaseUser.uid, false);

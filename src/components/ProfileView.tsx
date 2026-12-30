@@ -61,6 +61,7 @@ interface ProfileViewProps {
   onOpenAuth?: () => void;
   onLogout?: () => void;
   onAccountDeleted?: () => void;
+  onEmailReloginRequired?: (newEmail: string) => void;
   onForceSync?: () => void;
 }
 
@@ -77,6 +78,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenAuth,
   onLogout,
   onAccountDeleted,
+  onEmailReloginRequired,
   onForceSync,
 }) => {
   const [name, setName] = useState(user.name);
@@ -423,6 +425,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           username={user.username}
           userEmail={user.email}
           soundEnabled={soundEnabled}
+          onEmailVerified={newEmail => {
+            setEmail(newEmail);
+            onUpdateUser({ ...user, email: newEmail });
+            setToastMessage(`E-mail de acesso atualizado para ${newEmail}!`);
+            if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+            toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3500);
+          }}
+          onReloginRequired={onEmailReloginRequired}
           onAccountDeleted={onAccountDeleted}
         />
       )}
@@ -505,7 +515,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                E-mail (Opcional para convites)
+                {isCloudAuthenticated ? 'E-mail de contato (login em Segurança acima)' : 'E-mail (Opcional para convites)'}
               </label>
               <input
                 type="email"

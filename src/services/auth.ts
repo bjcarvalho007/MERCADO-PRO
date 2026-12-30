@@ -7,6 +7,8 @@ import {
   reauthenticateWithCredential,
   EmailAuthProvider,
   sendPasswordResetEmail,
+  verifyBeforeUpdateEmail,
+  reload,
   deleteUser,
   onAuthStateChanged,
   User,
@@ -370,6 +372,83 @@ export function isSyntheticAuthEmail(): boolean {
 export function getAuthEmail(): string {
   const email = auth.currentUser?.email || '';
   return email.endsWith(`@${SYNTHETIC_DOMAIN}`) ? '' : email;
+}
+
+/**
+ * Starts a secure email change/binding flow for both legacy synthetic accounts and regular accounts.
+ * Requires current password re-authentication and sends a verification link to the new email via
+ * Firebase Auth's verifyBeforeUpdateEmail (works with email enumeration protection enabled).
+ */
+export async function requestEmailChange(
+  currentPassword: string,
+  rawNewEmail: string
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Entre na sua conta para adicionar ou alterar o e-mail.');
+  }
+  if (!currentPassword) {
+    throw new Error('Digite sua senha atual para confirmar a alteração.');
+  }
+
+  const cleanEmail = rawNewEmail.trim().toLowerCase();
+  if (!cleanEmail || !isValidRealEmail(cleanEmail)) {
+    throw new Error('Digite um e-mail pessoal válido (ex: voce@gmail.com).');
+  }
+  if (cleanEmail === user.email.toLowerCase()) {
+    throw new Error('Esse já é o seu e-mail atual.');
+  }
+
+  try {
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+    await verifyBeforeUpdateEmail(user, cleanEmail);
+    return cleanEmail;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+      throw new Error('Senha atual incorreta. Confira e tente novamente.');
+    }
+    if (code === 'auth/email-already-in-use') {
+      throw new Error('Esse e-mail já está em uso em outra conta. Escolha outro endereço.');
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('Digite um endereço de e-mail válido.');
+    }
+    if (code === 'auth/requires-recent-login') {
+      throw new Error('Por segurança, confirme sua senha atual ou entre novamente na conta.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('Muitas tentativas seguidas. Aguarde um instante e tente novamente.');
+    }
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function refreshCurrentAuthEmail(): Promise<{
+  email: string;
+  isSynthetic: boolean;
+  requiresRelogin?: boolean;
+}> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { email: '', isSynthetic: false, requiresRelogin: true };
+  }
+  try {
+    await reload(user);
+    const current = auth.currentUser?.email || '';
+    const isSynth = current.endsWith(`@${SYNTHETIC_DOMAIN}`);
+    return {
+      email: isSynth ? '' : current,
+      isSynthetic: isSynth,
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/user-token-expired' || code === 'auth/invalid-user-token') {
+      return { email: '', isSynthetic: false, requiresRelogin: true };
+    }
+    throw new Error(formatFirebaseAuthError(err));
+  }
 }
 
 /**

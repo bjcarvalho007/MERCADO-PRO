@@ -13,12 +13,17 @@ import {
   Mail,
   Trash2,
   AlertTriangle,
+  RefreshCw,
+  MailCheck,
 } from 'lucide-react';
 import {
   changeUserPassword,
   deleteUserAccount,
   getAuthEmail,
   isSyntheticAuthEmail,
+  isValidRealEmail,
+  refreshCurrentAuthEmail,
+  requestEmailChange,
   sendRealPasswordResetEmail,
 } from '../services/auth';
 import { soundService } from '../services/audio';
@@ -27,6 +32,8 @@ interface ChangePasswordCardProps {
   username?: string;
   userEmail?: string;
   soundEnabled?: boolean;
+  onEmailVerified?: (newEmail: string) => void;
+  onReloginRequired?: (newEmail: string) => void;
   onAccountDeleted?: () => void;
 }
 
@@ -34,6 +41,8 @@ export const ChangePasswordCard: React.FC<ChangePasswordCardProps> = ({
   username,
   userEmail,
   soundEnabled = true,
+  onEmailVerified,
+  onReloginRequired,
   onAccountDeleted,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -47,10 +56,25 @@ export const ChangePasswordCard: React.FC<ChangePasswordCardProps> = ({
   const [success, setSuccess] = useState<string | null>(null);
   const [showForgotHelp, setShowForgotHelp] = useState(false);
 
-  const authEmail = getAuthEmail();
-  const syntheticAccount = isSyntheticAuthEmail();
-  const [recoveryEmail, setRecoveryEmail] = useState(authEmail || userEmail || '');
+  const [authEmail, setAuthEmail] = useState<string>(() => getAuthEmail());
+  const [syntheticAccount, setSyntheticAccount] = useState<boolean>(() => isSyntheticAuthEmail());
+  const [recoveryEmail, setRecoveryEmail] = useState(() => getAuthEmail() || userEmail || '');
   const [isSendingReset, setIsSendingReset] = useState(false);
+
+  // Add / update verified login email state
+  const [showEmailForm, setShowEmailForm] = useState(false);
+  const [newEmailInput, setNewEmailInput] = useState(() =>
+    userEmail && isValidRealEmail(userEmail) && userEmail.toLowerCase() !== getAuthEmail().toLowerCase()
+      ? userEmail
+      : ''
+  );
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
+  const [showEmailPassword, setShowEmailPassword] = useState(false);
+  const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailSuccess, setEmailSuccess] = useState<string | null>(null);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [isCheckingEmail, setIsCheckingEmail] = useState(false);
 
   // Permanent account deletion state
   const [showDeleteSection, setShowDeleteSection] = useState(false);
@@ -124,6 +148,81 @@ export const ChangePasswordCard: React.FC<ChangePasswordCardProps> = ({
       setError(err instanceof Error ? err.message : 'Não foi possível enviar o link agora.');
     } finally {
       setIsSendingReset(false);
+    }
+  };
+
+  const handleRequestEmailChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailError(null);
+    setEmailSuccess(null);
+
+    if (!isValidRealEmail(newEmailInput)) {
+      setEmailError('Digite um e-mail pessoal válido (ex: voce@gmail.com).');
+      return;
+    }
+    if (!emailCurrentPassword) {
+      setEmailError('Digite sua senha atual para confirmar a alteração.');
+      return;
+    }
+
+    setIsUpdatingEmail(true);
+    try {
+      const normalized = await requestEmailChange(emailCurrentPassword, newEmailInput);
+      setEmailCurrentPassword('');
+      setPendingEmail(normalized);
+      setShowEmailForm(false);
+      setEmailSuccess(
+        `Enviamos um link de confirmação para ${normalized}. Abra o e-mail (confira também o spam) e clique no link para concluir.`
+      );
+      if (soundEnabled) soundService.playSuccessSound();
+    } catch (err) {
+      setEmailError(
+        err instanceof Error ? err.message : 'Não foi possível enviar o link de confirmação agora.'
+      );
+    } finally {
+      setIsUpdatingEmail(false);
+    }
+  };
+
+  const handleCheckEmailVerified = async () => {
+    setEmailError(null);
+    setIsCheckingEmail(true);
+    try {
+      const result = await refreshCurrentAuthEmail();
+      if (result.requiresRelogin) {
+        const target = pendingEmail || newEmailInput.trim().toLowerCase();
+        setPendingEmail(null);
+        setEmailSuccess(
+          target
+            ? `E-mail ${target} confirmado! Por segurança, entre novamente usando seu novo e-mail e sua senha.`
+            : 'E-mail atualizado! Por segurança, entre novamente usando seu novo e-mail e sua senha.'
+        );
+        if (onReloginRequired) {
+          onReloginRequired(target);
+        }
+        return;
+      }
+
+      if (!result.isSynthetic && result.email && result.email !== authEmail) {
+        setAuthEmail(result.email);
+        setSyntheticAccount(false);
+        setRecoveryEmail(result.email);
+        setPendingEmail(null);
+        setNewEmailInput('');
+        setEmailSuccess(`E-mail confirmado e ativado com sucesso: ${result.email}`);
+        if (soundEnabled) soundService.playSuccessSound();
+        onEmailVerified?.(result.email);
+      } else {
+        setEmailError(
+          'Ainda não detectamos a confirmação. Abra o link enviado ao seu e-mail e tente novamente.'
+        );
+      }
+    } catch (err) {
+      setEmailError(
+        err instanceof Error ? err.message : 'Não foi possível verificar agora. Tente novamente.'
+      );
+    } finally {
+      setIsCheckingEmail(false);
     }
   };
 
@@ -201,34 +300,210 @@ export const ChangePasswordCard: React.FC<ChangePasswordCardProps> = ({
             className="overflow-hidden"
           >
             <div className="pt-3 border-t border-gray-100 dark:border-gray-800 space-y-5">
-              {/* Account E-mail Status Banner */}
+              {/* Account E-mail Status Banner + Bind / Change Real Email */}
               <div
-                className={`p-3 rounded-2xl border text-xs leading-snug flex items-start gap-2.5 ${
+                className={`p-3.5 rounded-2xl border text-xs leading-snug space-y-3 ${
                   syntheticAccount
                     ? 'bg-amber-50 dark:bg-amber-950/25 border-amber-200 dark:border-amber-800/50 text-amber-900 dark:text-amber-200'
                     : 'bg-emerald-50/70 dark:bg-emerald-950/25 border-[#16A36A]/25 text-gray-700 dark:text-gray-200'
                 }`}
               >
-                <Mail className={`w-4 h-4 shrink-0 mt-0.5 ${syntheticAccount ? 'text-amber-600' : 'text-[#16A36A]'}`} />
-                <div className="min-w-0">
-                  {syntheticAccount ? (
-                    <>
-                      <span className="font-bold block">Conta antiga sem e-mail real de login</span>
-                      <span className="text-[11px] opacity-90">
-                        Você ainda pode trocar sua senha usando a senha atual ou excluir esta conta para criar uma nova com e-mail real.
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-bold block truncate">
-                        E-mail de acesso e recuperação: {authEmail}
-                      </span>
-                      <span className="text-[11px] opacity-80">
-                        Links de recuperação de senha são enviados diretamente para este e-mail.
-                      </span>
-                    </>
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {syntheticAccount ? (
+                      <Mail className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    ) : (
+                      <MailCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#16A36A]" />
+                    )}
+                    <div className="min-w-0">
+                      {syntheticAccount ? (
+                        <>
+                          <span className="font-bold block">Conta antiga sem e-mail real de login</span>
+                          <span className="text-[11px] opacity-90 block mt-0.5">
+                            Adicione seu e-mail pessoal agora para receber links de recuperação de senha e proteger sua conta.
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-bold block truncate">
+                            E-mail de acesso e recuperação: {authEmail}
+                          </span>
+                          <span className="text-[11px] opacity-80 block mt-0.5">
+                            Links de recuperação de senha são enviados diretamente para este e-mail.
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {!showEmailForm && !pendingEmail && !syntheticAccount && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowEmailForm(true);
+                        setEmailError(null);
+                        setEmailSuccess(null);
+                      }}
+                      className="text-[11px] font-bold text-[#16A36A] hover:underline shrink-0 cursor-pointer"
+                    >
+                      Alterar
+                    </button>
                   )}
                 </div>
+
+                {!showEmailForm && !pendingEmail && syntheticAccount && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEmailForm(true);
+                      setEmailError(null);
+                      setEmailSuccess(null);
+                    }}
+                    className="w-full sm:w-auto px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Adicionar meu e-mail real</span>
+                  </button>
+                )}
+
+                {pendingEmail && !showEmailForm && (
+                  <div className="p-3 rounded-xl bg-white/80 dark:bg-[#1D2521] border border-[#16A36A]/30 space-y-2.5 text-gray-800 dark:text-gray-200">
+                    <p className="text-[11px] leading-snug">
+                      Enviamos um link de confirmação para <strong className="text-gray-900 dark:text-white">{pendingEmail}</strong>. Abra sua caixa de entrada (ou spam) e toque no link para concluir a atualização.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCheckEmailVerified}
+                        disabled={isCheckingEmail}
+                        className="px-3.5 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128958] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isCheckingEmail ? 'animate-spin' : ''}`} />
+                        <span>{isCheckingEmail ? 'Verificando...' : 'Já confirmei no e-mail'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowEmailForm(true);
+                          setNewEmailInput(pendingEmail);
+                          setEmailError(null);
+                        }}
+                        className="px-3 py-2 rounded-xl text-[11px] font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer"
+                      >
+                        Reenviar / trocar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {showEmailForm && (
+                  <form
+                    onSubmit={handleRequestEmailChange}
+                    className="p-3 rounded-xl bg-white/90 dark:bg-[#1D2521] border border-gray-200/80 dark:border-gray-700 space-y-2.5 text-gray-800 dark:text-gray-200"
+                  >
+                    <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
+                      {syntheticAccount
+                        ? 'Informe seu e-mail pessoal e sua senha atual. Enviaremos um link para confirmar e ativar o e-mail na sua conta.'
+                        : 'Informe o novo e-mail e sua senha atual. A troca só será concluída após confirmar o link enviado.'}
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                          {syntheticAccount ? 'Seu e-mail real' : 'Novo e-mail'}
+                        </label>
+                        <div className="relative">
+                          <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                          <input
+                            type="email"
+                            autoComplete="email"
+                            value={newEmailInput}
+                            onChange={e => {
+                              setNewEmailInput(e.target.value);
+                              setEmailError(null);
+                            }}
+                            placeholder="voce@gmail.com"
+                            className="w-full pl-9 pr-3 py-2 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-semibold text-gray-900 dark:text-white focus:outline-hidden focus:border-[#16A36A]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                          Senha atual
+                        </label>
+                        <div className="relative">
+                          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400" />
+                          <input
+                            type={showEmailPassword ? 'text' : 'password'}
+                            autoComplete="current-password"
+                            value={emailCurrentPassword}
+                            onChange={e => {
+                              setEmailCurrentPassword(e.target.value);
+                              setEmailError(null);
+                            }}
+                            placeholder="Confirme sua senha"
+                            className="w-full pl-9 pr-9 py-2 bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-semibold text-gray-900 dark:text-white focus:outline-hidden focus:border-[#16A36A]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowEmailPassword(p => !p)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 cursor-pointer"
+                            aria-label={showEmailPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                          >
+                            {showEmailPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="submit"
+                        disabled={isUpdatingEmail || !newEmailInput.trim() || !emailCurrentPassword}
+                        className="px-4 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128958] disabled:opacity-45 disabled:pointer-events-none text-white text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+                      >
+                        {isUpdatingEmail ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Enviando link...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Mail className="w-3.5 h-3.5" />
+                            <span>Enviar link de confirmação</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowEmailForm(false);
+                          setEmailCurrentPassword('');
+                          setEmailError(null);
+                        }}
+                        className="px-3 py-2 rounded-xl text-xs font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {emailError && (
+                  <p className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/35 border border-red-200 dark:border-red-900/50 text-[#E05252] text-[11px] font-semibold flex items-start gap-2">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{emailError}</span>
+                  </p>
+                )}
+
+                {emailSuccess && (
+                  <p className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-[#16A36A]/35 text-[#16A36A] text-[11px] font-bold flex items-start gap-2">
+                    <Check className="w-3.5 h-3.5 stroke-[3] shrink-0 mt-0.5" />
+                    <span>{emailSuccess}</span>
+                  </p>
+                )}
               </div>
 
               {/* Change Password Form */}
