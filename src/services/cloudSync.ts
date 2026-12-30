@@ -21,6 +21,7 @@ import {
   CatalogItem,
   ActivityLogItem,
   ListMember,
+  CategoryDefinition,
 } from '../types';
 import { INITIAL_CATALOG } from '../data/catalog';
 
@@ -151,31 +152,37 @@ export async function pushProfileToCloud(uid: string, profile: UserProfile): Pro
   }
 }
 
+export interface PushListOptions {
+  cleanupShared?: boolean;
+  cleanupPrivate?: boolean;
+}
+
 export async function pushListToCloud(
   uid: string,
   list: ShoppingList,
   actorProfile?: UserProfile,
-  activityEntry?: ActivityLogItem | null
+  activityEntry?: ActivityLogItem | null,
+  options?: PushListOptions
 ): Promise<void> {
   if (list.isShared) {
     const path = `sharedLists/${list.id}`;
     try {
       const payload = buildSharedListPayload(list, uid, actorProfile, activityEntry);
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'sharedLists', list.id), payload);
-      // Ensure short invite code lookup exists for QR/link joining
+      await setDoc(doc(db, 'sharedLists', list.id), payload);
+      // Ensure short invite code lookup exists for QR/link joining without blocking list sync
       if (payload.ownerId === uid) {
-        batch.set(doc(db, 'invites', payload.inviteCode), {
+        setDoc(doc(db, 'invites', payload.inviteCode), {
           listId: payload.id,
           ownerId: uid,
           listName: payload.name,
           inviteCode: payload.inviteCode,
           createdAt: payload.createdAt || Date.now(),
-        });
+        }).catch(() => {});
       }
-      // Clean up private copy if the list was just promoted from private -> shared
-      batch.delete(doc(db, 'users', uid, 'lists', list.id));
-      await batch.commit();
+      // Clean up private copy only when transitioning private -> shared
+      if (options?.cleanupPrivate) {
+        deleteDoc(doc(db, 'users', uid, 'lists', list.id)).catch(() => {});
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }
@@ -193,14 +200,15 @@ export async function pushListToCloud(
       recentActivity: appendActivity(list, activityEntry),
       updatedAt: list.updatedAt || Date.now(),
     });
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'users', uid, 'lists', list.id), safeList);
-    // Clean up shared copy + invite if user turned sharing OFF
-    batch.delete(doc(db, 'sharedLists', list.id));
-    if (list.inviteCode) {
-      batch.delete(doc(db, 'invites', normalizeInviteCode(list.inviteCode)));
+    // Write directly without batch-deleting non-existent sharedLists/invites docs
+    // (deleting a missing doc fails Firestore rules where resource.data.ownerId is checked)
+    await setDoc(doc(db, 'users', uid, 'lists', list.id), safeList);
+    if (options?.cleanupShared) {
+      deleteDoc(doc(db, 'sharedLists', list.id)).catch(() => {});
+      if (list.inviteCode) {
+        deleteDoc(doc(db, 'invites', normalizeInviteCode(list.inviteCode))).catch(() => {});
+      }
     }
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -211,12 +219,10 @@ export async function deleteListFromCloud(uid: string, list: Pick<ShoppingList, 
   try {
     if (list.isShared) {
       if (list.ownerId === uid || !list.ownerId || list.ownerId === 'usr_me') {
-        const batch = writeBatch(db);
-        batch.delete(doc(db, 'sharedLists', list.id));
+        await deleteDoc(doc(db, 'sharedLists', list.id));
         if (list.inviteCode) {
-          batch.delete(doc(db, 'invites', normalizeInviteCode(list.inviteCode)));
+          deleteDoc(doc(db, 'invites', normalizeInviteCode(list.inviteCode))).catch(() => {});
         }
-        await batch.commit();
       }
       // Also clean up any stray private doc
       await deleteDoc(doc(db, 'users', uid, 'lists', list.id)).catch(() => {});
@@ -336,15 +342,58 @@ export async function deleteHistoryFromCloud(uid: string, recordId: string): Pro
 export async function pushCatalogPrefsToCloud(uid: string, catalog: CatalogItem[]): Promise<void> {
   const path = `users/${uid}/meta/catalogPrefs`;
   try {
-    const staticIds = new Set(INITIAL_CATALOG.map(c => c.id));
+    const staticById = new Map(INITIAL_CATALOG.map(c => [c.id, c]));
     const favoriteIds = catalog.filter(c => c.isFavorite).map(c => c.id).slice(0, 500);
-    const customItems = catalog.filter(c => !staticIds.has(c.id)).slice(0, 300).map(item => stripUndefined(item));
+    // Keep both brand-new custom products AND built-in products edited by the user
+    const customItems = catalog
+      .filter(c => {
+        const base = staticById.get(c.id);
+        if (!base) return true;
+        return (
+          c.name !== base.name ||
+          c.category !== base.category ||
+          c.defaultUnit !== base.defaultUnit ||
+          (c.subcategory || '') !== (base.subcategory || '') ||
+          c.defaultPrice !== base.defaultPrice
+        );
+      })
+      .slice(0, 300)
+      .map(item => stripUndefined(item));
 
     await setDoc(doc(db, 'users', uid, 'meta', 'catalogPrefs'), {
       favoriteIds,
       customItems,
       updatedAt: Date.now(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function pushCustomCategoriesToCloud(
+  uid: string,
+  categories: CategoryDefinition[]
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const safeCategories = categories.slice(0, 60).map((cat, idx) =>
+      stripUndefined({
+        id: String(cat.id || '').slice(0, 64),
+        name: String(cat.name || '').slice(0, 40),
+        iconName: String(cat.iconName || 'ShoppingBag').slice(0, 32),
+        color: String(cat.color || '#16A36A').slice(0, 16),
+        order: typeof cat.order === 'number' ? cat.order : 100 + idx,
+        subcategories: Array.isArray(cat.subcategories) ? cat.subcategories.slice(0, 10) : [],
+      })
+    );
+    await setDoc(
+      doc(db, 'users', uid),
+      {
+        customCategories: safeCategories,
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -358,17 +407,31 @@ export function mergeCatalogWithCloudPrefs(
   }
 
   const favSet = new Set(cloudPrefs.favoriteIds || []);
-  const customItems = (cloudPrefs.customItems || []).map(item => ({
-    ...item,
-    isFavorite: favSet.has(item.id) || Boolean(item.isFavorite),
-  }));
+  const staticIds = new Set(INITIAL_CATALOG.map(c => c.id));
+  const overridesById = new Map<string, CatalogItem>();
+  const pureCustomItems: CatalogItem[] = [];
 
-  const baseItems = INITIAL_CATALOG.map(item => ({
-    ...item,
-    isFavorite: favSet.has(item.id),
-  }));
+  (cloudPrefs.customItems || []).forEach(item => {
+    const normalized: CatalogItem = {
+      ...item,
+      isFavorite: favSet.has(item.id) || Boolean(item.isFavorite),
+    };
+    if (staticIds.has(item.id)) {
+      overridesById.set(item.id, normalized);
+    } else {
+      pureCustomItems.push(normalized);
+    }
+  });
 
-  return [...customItems, ...baseItems];
+  const baseItems = INITIAL_CATALOG.map(item => {
+    const override = overridesById.get(item.id);
+    if (override) {
+      return { ...item, ...override, isFavorite: favSet.has(item.id) || Boolean(override.isFavorite) };
+    }
+    return { ...item, isFavorite: favSet.has(item.id) };
+  });
+
+  return [...pureCustomItems, ...baseItems];
 }
 
 export interface RealtimeSubscriptionHandlers {
@@ -575,13 +638,14 @@ export async function clearCloudUserData(uid: string): Promise<void> {
       getDocs(query(collection(db, 'users', uid, 'history'), limit(MAX_HISTORY_PULL))),
     ]);
 
+    const inviteCodesToDelete: string[] = [];
     const batch = writeBatch(db);
     listsSnap.docs.forEach(d => batch.delete(d.ref));
     sharedSnap.docs.forEach(d => {
       const data = d.data() as ShoppingList;
       batch.delete(d.ref);
       if (data.inviteCode) {
-        batch.delete(doc(db, 'invites', normalizeInviteCode(data.inviteCode)));
+        inviteCodesToDelete.push(normalizeInviteCode(data.inviteCode));
       }
     });
     historySnap.docs.forEach(d => batch.delete(d.ref));
@@ -591,6 +655,11 @@ export async function clearCloudUserData(uid: string): Promise<void> {
       updatedAt: Date.now(),
     });
     await batch.commit();
+
+    // Clean up invites separately so a missing invite doc never aborts the batch
+    await Promise.all(
+      inviteCodesToDelete.map(code => deleteDoc(doc(db, 'invites', code)).catch(() => {}))
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
   }

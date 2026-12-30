@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User as FirebaseUser } from 'firebase/auth';
-import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem } from './types';
+import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition } from './types';
 import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST } from './services/storage';
 import { soundService } from './services/audio';
 import {
@@ -19,6 +19,7 @@ import {
   pushHistoryToCloud,
   deleteHistoryFromCloud,
   pushCatalogPrefsToCloud,
+  pushCustomCategoriesToCloud,
   pullAllUserData,
   mergeCatalogWithCloudPrefs,
   migrateLocalDataToCloudIfEmpty,
@@ -30,6 +31,11 @@ import {
   appendActivity,
   safeAvatarForCloud,
 } from './services/cloudSync';
+import {
+  getCustomCategories,
+  saveCustomCategories,
+  subscribeCategories,
+} from './data/categories';
 import { Navigation, NavTab } from './components/Navigation';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { UserAvatar } from './components/UserAvatar';
@@ -143,6 +149,8 @@ export default function App() {
   const [hasDismissedAuth, setHasDismissedAuth] = useState(false);
   const suppressCatalogPushRef = useRef(false);
   const catalogPushTimerRef = useRef<number | null>(null);
+  const suppressCategoriesPushRef = useRef(false);
+  const categoriesPushTimerRef = useRef<number | null>(null);
   const handledUidRef = useRef<string | null>(null);
   const userRef = useRef<UserProfile>(user);
   const privateListsRef = useRef<ShoppingList[]>([]);
@@ -282,7 +290,8 @@ export default function App() {
       .then(() => {
         recomputeSyncState();
       })
-      .catch(() => {
+      .catch(err => {
+        console.error('MercadoPro sync error:', err);
         setSyncState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
       });
   }, [firebaseUser, recomputeSyncState]);
@@ -382,15 +391,32 @@ export default function App() {
         if (profile) {
           const authEmail = firebaseUser.email && isValidRealEmail(firebaseUser.email) ? firebaseUser.email : '';
           const shouldSyncAuthEmail = Boolean(authEmail && profile.email !== authEmail);
+          const remoteCategories = (profile as UserProfile & { customCategories?: CategoryDefinition[] }).customCategories;
+          const cleanProfile = { ...profile } as UserProfile & { customCategories?: CategoryDefinition[] };
+          delete cleanProfile.customCategories;
+
           const mergedProfile: UserProfile = {
             ...DEFAULT_USER,
-            ...profile,
+            ...cleanProfile,
             id: uid,
-            email: authEmail || profile.email || '',
+            email: authEmail || cleanProfile.email || '',
           };
+          userRef.current = mergedProfile;
           setUser(mergedProfile);
           storageService.saveUserProfile(mergedProfile);
-          if (shouldSyncAuthEmail) {
+
+          if (Array.isArray(remoteCategories)) {
+            const localCats = getCustomCategories();
+            if (JSON.stringify(localCats) !== JSON.stringify(remoteCategories)) {
+              suppressCategoriesPushRef.current = true;
+              saveCustomCategories(remoteCategories);
+              window.setTimeout(() => {
+                suppressCategoriesPushRef.current = false;
+              }, 120);
+            }
+          }
+
+          if (shouldSyncAuthEmail && !hasPendingWrites) {
             pushProfileToCloud(uid, mergedProfile).catch(() => {});
           }
         }
@@ -469,7 +495,8 @@ export default function App() {
         }, 120);
         recomputeSyncState();
       },
-      onError: () => {
+      onError: err => {
+        console.error('MercadoPro realtime listener error:', err);
         setSyncState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
       },
     });
@@ -493,6 +520,23 @@ export default function App() {
     return () => {
       unsub();
       if (catalogPushTimerRef.current) window.clearTimeout(catalogPushTimerRef.current);
+    };
+  }, [firebaseUser, runCloudTask]);
+
+  // Real-time cloud sync for custom categories across devices
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const unsub = subscribeCategories(() => {
+      if (suppressCategoriesPushRef.current) return;
+      if (categoriesPushTimerRef.current) window.clearTimeout(categoriesPushTimerRef.current);
+      categoriesPushTimerRef.current = window.setTimeout(() => {
+        const snapshot = getCustomCategories();
+        runCloudTask(() => pushCustomCategoriesToCloud(firebaseUser.uid, snapshot));
+      }, 400);
+    });
+    return () => {
+      unsub();
+      if (categoriesPushTimerRef.current) window.clearTimeout(categoriesPushTimerRef.current);
     };
   }, [firebaseUser, runCloudTask]);
 
@@ -615,6 +659,10 @@ export default function App() {
       window.clearTimeout(catalogPushTimerRef.current);
       catalogPushTimerRef.current = null;
     }
+    if (categoriesPushTimerRef.current) {
+      window.clearTimeout(categoriesPushTimerRef.current);
+      categoriesPushTimerRef.current = null;
+    }
     handledUidRef.current = null;
     privateListsRef.current = [];
     sharedListsRef.current = [];
@@ -622,8 +670,11 @@ export default function App() {
     pendingInviteCodeRef.current = null;
     setFirebaseUser(null);
     suppressCatalogPushRef.current = true;
+    suppressCategoriesPushRef.current = true;
     storageService.resetAllData();
+    saveCustomCategories([]);
     suppressCatalogPushRef.current = false;
+    suppressCategoriesPushRef.current = false;
     userRef.current = { ...DEFAULT_USER };
     setUser({ ...DEFAULT_USER });
     setLists([]);
@@ -827,15 +878,17 @@ export default function App() {
   };
 
   const handleUpdateList = (listId: string, updates: Partial<ShoppingList>) => {
+    const previousList = storageService.getListById(listId);
     storageService.updateList(listId, updates);
     const all = storageService.getLists();
     setLists(all);
     const updatedList = all.find(l => l.id === listId);
     if (firebaseUser && updatedList) {
+      const currentActor = userRef.current;
       const entry = updatedList.isShared
         ? createActivityEntry(
             listId,
-            user,
+            currentActor,
             'update_budget',
             updates.isShared === true
               ? `Ativou o compartilhamento ao vivo da lista`
@@ -845,7 +898,14 @@ export default function App() {
           )
         : null;
       if (entry) seenActivityIdsRef.current.add(entry.id);
-      runCloudTask(() => pushListToCloud(firebaseUser.uid, updatedList, user, entry));
+      const turnedSharedOn = Boolean(previousList && !previousList.isShared && updatedList.isShared);
+      const turnedSharedOff = Boolean(previousList && previousList.isShared && !updatedList.isShared);
+      runCloudTask(() =>
+        pushListToCloud(firebaseUser.uid, updatedList, currentActor, entry, {
+          cleanupPrivate: turnedSharedOn,
+          cleanupShared: turnedSharedOff,
+        })
+      );
     }
     if (updates.isShared === false) {
       setIsShareModalOpen(false);
@@ -951,7 +1011,7 @@ export default function App() {
   };
 
   const handleUpdateItemQuantity = (listId: string, itemId: string, newQty: number) => {
-    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
+    const item = storageService.getListById(listId)?.items.find(i => i.id === itemId);
     storageService.updateItem(listId, itemId, { quantity: newQty });
     setLists(storageService.getLists());
     syncListById(
@@ -962,7 +1022,7 @@ export default function App() {
   };
 
   const handleUpdateItemPrice = (listId: string, itemId: string, newPrice: number | undefined) => {
-    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
+    const item = storageService.getListById(listId)?.items.find(i => i.id === itemId);
     storageService.updateItem(listId, itemId, { unitPrice: newPrice });
     setLists(storageService.getLists());
     const priceLabel =
@@ -981,7 +1041,7 @@ export default function App() {
     itemId: string,
     updates: Partial<Pick<ListItem, 'name' | 'category' | 'unit' | 'quantity' | 'note'>>
   ) => {
-    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
+    const item = storageService.getListById(listId)?.items.find(i => i.id === itemId);
     storageService.updateItem(listId, itemId, updates);
     setLists(storageService.getLists());
     const nextName = updates.name || item?.name || 'item';
@@ -989,15 +1049,16 @@ export default function App() {
   };
 
   const handleToggleBought = (listId: string, itemId: string) => {
-    const target = lists.find(l => l.id === listId);
+    const target = storageService.getListById(listId);
     if (!target) return;
     const item = target.items.find(i => i.id === itemId);
     if (!item) return;
 
+    const currentActor = userRef.current;
     const willBeBought = !item.isBought;
     storageService.updateItem(listId, itemId, {
       isBought: willBeBought,
-      boughtBy: willBeBought ? { name: user.name, avatar: safeAvatarForCloud(user.avatar) } : undefined,
+      boughtBy: willBeBought ? { name: currentActor.name, avatar: safeAvatarForCloud(currentActor.avatar) } : undefined,
     });
     setLists(storageService.getLists());
     syncListById(
@@ -1008,14 +1069,14 @@ export default function App() {
   };
 
   const handleDeleteItem = (listId: string, itemId: string) => {
-    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
+    const item = storageService.getListById(listId)?.items.find(i => i.id === itemId);
     storageService.removeItem(listId, itemId);
     setLists(storageService.getLists());
     syncListById(listId, 'remove_item', item ? `Removeu "${item.name}" da lista` : 'Removeu um item');
   };
 
   const handleIncreaseExistingItemQuantity = (listId: string, itemId: string, additionalQty: number) => {
-    const list = lists.find(l => l.id === listId);
+    const list = storageService.getListById(listId);
     const item = list?.items.find(i => i.id === itemId);
     if (item) {
       const nextQty = Math.round((item.quantity + additionalQty) * 10) / 10;
@@ -1133,8 +1194,20 @@ export default function App() {
     const plannedBudget =
       record.budget || sourceList?.budget || sourceList?.targetGoal || record.totalPaid || undefined;
 
+    const ownerUid = firebaseUser?.uid || userRef.current.id;
     const newList = storageService.createList({
       name: `${record.name} (Reaproveitada)`,
+      ownerId: ownerUid,
+      memberIds: [ownerUid],
+      members: [
+        {
+          id: ownerUid,
+          name: userRef.current.name?.trim() || userRef.current.username || 'Você',
+          avatar: safeAvatarForCloud(userRef.current.avatar),
+          role: 'owner',
+          joinedAt: Date.now(),
+        },
+      ],
       targetGoal: plannedBudget,
       budget: plannedBudget,
       items: sourceItems.map(item => ({
