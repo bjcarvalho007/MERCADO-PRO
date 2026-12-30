@@ -682,6 +682,26 @@ class StorageService {
     return newItem;
   }
 
+  public updateCatalogItem(
+    itemId: string,
+    updates: Partial<Pick<CatalogItem, 'name' | 'category' | 'defaultUnit' | 'subcategory' | 'defaultPrice'>>
+  ): CatalogItem | null {
+    const catalog = this.getCustomCatalog();
+    const idx = catalog.findIndex(c => c.id === itemId);
+    if (idx === -1) return null;
+
+    const current = catalog[idx];
+    const updatedItem: CatalogItem = {
+      ...current,
+      ...updates,
+      name: updates.name ? updates.name.trim() : current.name,
+    };
+    const next = [...catalog];
+    next[idx] = updatedItem;
+    this.saveCustomCatalog(next);
+    return updatedItem;
+  }
+
   public resetAllData(): void {
     try {
       if (typeof window !== 'undefined') {

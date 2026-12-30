@@ -171,8 +171,125 @@ export const CATEGORIES: CategoryDefinition[] = [
   }
 ];
 
+const CUSTOM_CATEGORIES_KEY = 'mercadopro_custom_categories_v1';
+
+export const CUSTOM_CATEGORY_COLORS = [
+  '#16A36A',
+  '#3B82F6',
+  '#8B5CF6',
+  '#EC4899',
+  '#F59E0B',
+  '#EF4444',
+  '#0D9488',
+  '#6366F1',
+];
+
+export const CUSTOM_CATEGORY_ICONS = [
+  'ShoppingBag',
+  'Package',
+  'Sparkles',
+  'Apple',
+  'Beef',
+  'Milk',
+  'Coffee',
+  'Cookie',
+  'Utensils',
+  'Smile',
+  'Baby',
+  'Dog',
+];
+
+const categoryListeners: Set<() => void> = new Set();
+
+function notifyCategoryListeners() {
+  categoryListeners.forEach(fn => {
+    try { fn(); } catch { /* ignore */ }
+  });
+}
+
+export function subscribeCategories(listener: () => void): () => void {
+  categoryListeners.add(listener);
+  return () => {
+    categoryListeners.delete(listener);
+  };
+}
+
+export function getCustomCategories(): CategoryDefinition[] {
+  try {
+    if (typeof window === 'undefined') return [];
+    const raw = localStorage.getItem(CUSTOM_CATEGORIES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomCategories(custom: CategoryDefinition[]): void {
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(custom));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  notifyCategoryListeners();
+}
+
+export function addCustomCategory(
+  name: string,
+  color: string = '#16A36A',
+  iconName: string = 'ShoppingBag'
+): CategoryDefinition {
+  const cleanName = name.trim().slice(0, 40);
+  const existing = getAllCategories().find(
+    c => c.name.toLowerCase() === cleanName.toLowerCase()
+  );
+  if (existing) return existing;
+
+  const slug = cleanName
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+
+  const newCat: CategoryDefinition = {
+    id: `cat_${slug || 'custom'}_${Date.now().toString(36)}`,
+    name: cleanName,
+    iconName,
+    color,
+    order: 50,
+    subcategories: ['Personalizado'],
+  };
+
+  const current = getCustomCategories();
+  saveCustomCategories([...current, newCat]);
+  return newCat;
+}
+
+export function deleteCustomCategory(categoryId: string): boolean {
+  const current = getCustomCategories();
+  const next = current.filter(c => c.id !== categoryId);
+  if (next.length === current.length) return false;
+  saveCustomCategories(next);
+  return true;
+}
+
+export function getAllCategories(): CategoryDefinition[] {
+  const merged = [...CATEGORIES, ...getCustomCategories()];
+  return merged.sort((a, b) => {
+    if (a.id === 'outros') return 1;
+    if (b.id === 'outros') return -1;
+    return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+  });
+}
+
 export function getCategoryById(id: string): CategoryDefinition {
-  const found = CATEGORIES.find(c => c.id === id);
+  const found =
+    CATEGORIES.find(c => c.id === id) ||
+    getCustomCategories().find(c => c.id === id);
   if (found) return found;
   return {
     id: 'outros',

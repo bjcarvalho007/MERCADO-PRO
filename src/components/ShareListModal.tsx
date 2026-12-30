@@ -21,6 +21,7 @@ import {
   PlusCircle,
   Trash2,
   Edit3,
+  ScanLine,
 } from 'lucide-react';
 
 interface ShareListModalProps {
@@ -28,6 +29,7 @@ interface ShareListModalProps {
   onClose: () => void;
   list: ShoppingList;
   currentUserId?: string;
+  onOpenScanner?: () => void;
 }
 
 function formatRelativeTime(ts: number): string {
@@ -63,6 +65,7 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
   onClose,
   list,
   currentUserId,
+  onOpenScanner,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -359,6 +362,20 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
                     <span>Compartilhar Convite</span>
                   </button>
                 </div>
+
+                {onOpenScanner && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenScanner();
+                    }}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-white dark:bg-[#17201B] text-gray-800 dark:text-gray-100 border border-dashed border-[#16A36A]/50 font-bold text-xs hover:bg-[#16A36A]/10 hover:text-[#16A36A] active:scale-95 transition cursor-pointer"
+                  >
+                    <ScanLine className="w-4 h-4 text-[#16A36A] shrink-0" />
+                    <span>Ler QR de outra lista / Conectar</span>
+                  </button>
+                )}
               </div>
 
               {/* Active Participants */}

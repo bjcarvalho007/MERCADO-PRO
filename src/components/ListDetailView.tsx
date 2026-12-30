@@ -3,7 +3,8 @@ import { ShoppingList, ListItem, CatalogItem } from '../types';
 import { BudgetSummaryCard } from './BudgetSummaryCard';
 import { ItemCard } from './ItemCard';
 import { PriceKeypadModal } from './PriceKeypadModal';
-import { CATEGORIES, getCategoryById } from '../data/categories';
+import { EditItemModal } from './EditItemModal';
+import { getCategoryById, subscribeCategories } from '../data/categories';
 import { CategoryIcon } from './CategoryIcon';
 import { CategoryCardsBrowser } from './CategoryCardsBrowser';
 import { storageService, normalizeItemName } from '../services/storage';
@@ -40,6 +41,7 @@ interface ListDetailViewProps {
   onToggleBought: (itemId: string) => void;
   onUpdateQuantity: (itemId: string, newQty: number) => void;
   onUpdatePrice: (itemId: string, newPrice: number | undefined) => void;
+  onUpdateItem?: (itemId: string, updates: Partial<Pick<ListItem, 'name' | 'category' | 'unit' | 'quantity' | 'note'>>) => void;
   onDeleteItem: (itemId: string) => void;
   onOpenQuickAdd: () => void;
   onOpenShareModal: () => void;
@@ -55,6 +57,7 @@ export const ListDetailView: React.FC<ListDetailViewProps> = ({
   onToggleBought,
   onUpdateQuantity,
   onUpdatePrice,
+  onUpdateItem,
   onDeleteItem,
   onOpenQuickAdd,
   onOpenShareModal,
@@ -67,6 +70,14 @@ export const ListDetailView: React.FC<ListDetailViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'bought'>('all');
   const [showActivityDrawer, setShowActivityDrawer] = useState(false);
   const [keypadItem, setKeypadItem] = useState<ListItem | null>(null);
+  const [editingItem, setEditingItem] = useState<ListItem | null>(null);
+  const [, setCategoriesVersion] = useState(0);
+
+  useEffect(() => {
+    return subscribeCategories(() => {
+      setCategoriesVersion(v => v + 1);
+    });
+  }, []);
 
   const [showCategoryCards, setShowCategoryCards] = useState<boolean>(() => list.items.length === 0);
   const [activeCardCategoryId, setActiveCardCategoryId] = useState<string | null>(null);
@@ -722,6 +733,7 @@ export const ListDetailView: React.FC<ListDetailViewProps> = ({
               onUpdateQuantity={onUpdateQuantity}
               onUpdatePrice={onUpdatePrice}
               onDeleteItem={onDeleteItem}
+              onEditItem={onUpdateItem ? target => setEditingItem(target) : undefined}
               onOpenPriceKeypad={targetItem => setKeypadItem(targetItem)}
             />
           ))}
@@ -749,6 +761,18 @@ export const ListDetailView: React.FC<ListDetailViewProps> = ({
             soundService.playCheckSound();
           }
           setKeypadItem(null);
+        }}
+      />
+
+      {/* Edit Item Modal (Name, Category, Unit, Qty, Note) */}
+      <EditItemModal
+        isOpen={Boolean(editingItem)}
+        item={editingItem}
+        mode="list"
+        onClose={() => setEditingItem(null)}
+        onSave={(id, updates) => {
+          onUpdateItem?.(id, updates);
+          soundService.playSuccessSound();
         }}
       />
     </div>

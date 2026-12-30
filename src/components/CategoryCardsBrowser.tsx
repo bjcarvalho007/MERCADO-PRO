@@ -1,7 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { CatalogItem, ListItem } from '../types';
-import { CATEGORIES, getCategoryById } from '../data/categories';
+import { CatalogItem, ListItem, CategoryDefinition } from '../types';
+import {
+  getAllCategories,
+  getCategoryById,
+  addCustomCategory,
+  subscribeCategories,
+  CUSTOM_CATEGORY_COLORS,
+  CUSTOM_CATEGORY_ICONS,
+} from '../data/categories';
 import { CategoryIcon } from './CategoryIcon';
 import { soundService } from '../services/audio';
 import { normalizeItemName } from '../services/storage';
@@ -13,6 +21,9 @@ import {
   Zap,
   Sparkles,
   Check,
+  Edit3,
+  X,
+  FolderPlus,
 } from 'lucide-react';
 
 interface CategoryCardsBrowserProps {
@@ -22,6 +33,7 @@ interface CategoryCardsBrowserProps {
   onToggleFavorite: (item: CatalogItem) => void;
   onAddItemToList?: (item: CatalogItem) => void;
   onAddCustomItem?: (name: string, categoryId: string, alsoFavorite?: boolean) => void;
+  onEditCatalogItem?: (item: CatalogItem) => void;
   onSelectItemForDetails?: (item: CatalogItem) => void;
   onBatchAddFavorites?: () => void;
   remainingFavoritesCount?: number;
@@ -38,6 +50,7 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
   onToggleFavorite,
   onAddItemToList,
   onAddCustomItem,
+  onEditCatalogItem,
   onSelectItemForDetails,
   onBatchAddFavorites,
   remainingFavoritesCount = 0,
@@ -50,6 +63,18 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
   const [onlyCategoryFavs, setOnlyCategoryFavs] = useState(false);
   const [customItemInput, setCustomItemInput] = useState('');
   const [starNewCustomItem, setStarNewCustomItem] = useState(true);
+  const [allCategories, setAllCategories] = useState<CategoryDefinition[]>(() => getAllCategories());
+  const [isNewCatModalOpen, setIsNewCatModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState(CUSTOM_CATEGORY_COLORS[0]);
+  const [newCatIcon, setNewCatIcon] = useState(CUSTOM_CATEGORY_ICONS[0]);
+
+  useEffect(() => {
+    setAllCategories(getAllCategories());
+    return subscribeCategories(() => {
+      setAllCategories(getAllCategories());
+    });
+  }, []);
 
   const activeCategoryId =
     selectedCategoryId !== undefined ? selectedCategoryId : internalCategoryId;
@@ -64,15 +89,7 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
     setCustomItemInput('');
   };
 
-  const sortedCategories = useMemo(
-    () =>
-      [...CATEGORIES].sort((a, b) => {
-        if (a.id === 'outros') return 1;
-        if (b.id === 'outros') return -1;
-        return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
-      }),
-    []
-  );
+  const sortedCategories = useMemo(() => allCategories, [allCategories]);
 
   const userFavorites = catalogItems.filter(c => c.isFavorite);
   const categoriesWithFavorites = sortedCategories.filter(cat =>
@@ -84,6 +101,17 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
     mode === 'catalog' || showAllCategories || categoriesWithFavorites.length === 0
       ? sortedCategories
       : categoriesWithFavorites;
+
+  const handleCreateCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    const created = addCustomCategory(newCatName.trim(), newCatColor, newCatIcon);
+    soundService.playSuccessSound();
+    setAllCategories(getAllCategories());
+    setNewCatName('');
+    setIsNewCatModalOpen(false);
+    setActiveCategoryId(created.id);
+  };
 
   const handleToggleFav = (e: React.MouseEvent, item: CatalogItem) => {
     e.stopPropagation();
@@ -291,6 +319,22 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {/* Edit Catalog Item Button */}
+                    {onEditCatalogItem && (
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          onEditCatalogItem(item);
+                        }}
+                        className="p-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-500 hover:text-[#16A36A] hover:border-[#16A36A]/50 transition active:scale-90 cursor-pointer"
+                        title="Editar nome ou categoria do item"
+                        aria-label="Editar item"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
                     {/* Favorite Toggle Button */}
                     <button
                       type="button"
@@ -368,13 +412,13 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
 
           {mode === 'picker' &&
             categoriesWithFavorites.length > 0 &&
-            CATEGORIES.length > categoriesWithFavorites.length && (
+            sortedCategories.length > categoriesWithFavorites.length && (
               <button
                 type="button"
                 onClick={() => setShowAllCategories(!showAllCategories)}
                 className="text-[11px] font-bold text-[#16A36A] hover:underline shrink-0"
               >
-                {showAllCategories ? 'Só com favoritos' : `Ver todas (${CATEGORIES.length})`}
+                {showAllCategories ? 'Só com favoritos' : `Ver todas (${sortedCategories.length})`}
               </button>
             )}
         </div>
@@ -428,18 +472,28 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
           {mode === 'picker' &&
             !showAllCategories &&
             categoriesWithFavorites.length > 0 &&
-            CATEGORIES.length > categoriesWithFavorites.length && (
+            sortedCategories.length > categoriesWithFavorites.length && (
               <button
                 type="button"
                 onClick={() => setShowAllCategories(true)}
-                className="p-2 sm:p-2.5 rounded-2xl bg-gray-50/80 dark:bg-gray-800/40 border border-dashed border-gray-300 dark:border-gray-700 hover:border-[#16A36A] text-gray-600 dark:text-gray-300 hover:text-[#16A36A] transition active:scale-[0.98] flex items-center justify-center gap-1.5 text-xs font-bold"
+                className="p-2 sm:p-2.5 rounded-2xl bg-gray-50/80 dark:bg-gray-800/40 border border-dashed border-gray-300 dark:border-gray-700 hover:border-[#16A36A] text-gray-600 dark:text-gray-300 hover:text-[#16A36A] transition active:scale-[0.98] flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>
-                  Outras ({CATEGORIES.length - categoriesWithFavorites.length})
+                  Outras ({sortedCategories.length - categoriesWithFavorites.length})
                 </span>
               </button>
             )}
+
+          {/* Create New Custom Category Card */}
+          <button
+            type="button"
+            onClick={() => setIsNewCatModalOpen(true)}
+            className="p-2 sm:p-2.5 rounded-2xl bg-[#16A36A]/5 hover:bg-[#16A36A]/12 border border-dashed border-[#16A36A]/50 text-[#16A36A] transition active:scale-[0.98] flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer"
+          >
+            <FolderPlus className="w-4 h-4 shrink-0" />
+            <span>Nova Categoria</span>
+          </button>
         </div>
       </div>
 
@@ -527,6 +581,118 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
       )}
     </motion.div>
       )}
+
+      {/* Create Custom Category Modal */}
+      {typeof document !== 'undefined' &&
+        isNewCatModalOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[130] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={() => setIsNewCatModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-sm bg-white dark:bg-[#1D2521] rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-800 overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-gray-100 dark:border-gray-800">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-[#16A36A]/15 text-[#16A36A] flex items-center justify-center">
+                    <FolderPlus className="w-4 h-4" />
+                  </div>
+                  <h3 className="font-bold text-gray-900 dark:text-white text-sm sm:text-base">
+                    Nova Categoria
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsNewCatModalOpen(false)}
+                  className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateCategory} className="p-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">
+                    Nome da categoria
+                  </label>
+                  <input
+                    type="text"
+                    value={newCatName}
+                    onChange={e => setNewCatName(e.target.value)}
+                    placeholder="Ex: Churrasco, Suplementos, Farmácia..."
+                    maxLength={40}
+                    autoFocus
+                    required
+                    className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 rounded-xl text-sm font-semibold text-gray-900 dark:text-white focus:outline-hidden focus:border-[#16A36A]"
+                  />
+                </div>
+
+                <div>
+                  <span className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
+                    Cor
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {CUSTOM_CATEGORY_COLORS.map(color => (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => setNewCatColor(color)}
+                        className={`w-7 h-7 rounded-full transition cursor-pointer ${
+                          newCatColor === color ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-white scale-110' : ''
+                        }`}
+                        style={{ backgroundColor: color }}
+                        aria-label={`Selecionar cor ${color}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5">
+                    Ícone
+                  </span>
+                  <div className="grid grid-cols-6 gap-1.5">
+                    {CUSTOM_CATEGORY_ICONS.map(icon => (
+                      <button
+                        key={icon}
+                        type="button"
+                        onClick={() => setNewCatIcon(icon)}
+                        className={`p-2 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+                          newCatIcon === icon
+                            ? 'border-[#16A36A] bg-[#16A36A]/15 text-[#16A36A]'
+                            : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-500'
+                        }`}
+                      >
+                        <CategoryIcon name={icon} className="w-4 h-4" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+                  <button
+                    type="button"
+                    onClick={() => setIsNewCatModalOpen(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!newCatName.trim()}
+                    className="px-5 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 transition active:scale-95 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4 stroke-[3]" />
+                    <span>Criar Categoria</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </AnimatePresence>
   );
 };

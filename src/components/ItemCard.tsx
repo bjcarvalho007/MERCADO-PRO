@@ -185,6 +185,18 @@ export const ItemCard: React.FC<ItemCardProps> = ({
                 <span>{item.unitPrice ? 'Alterar preço' : '+ Inserir preço'}</span>
               </button>
 
+              {!supermarketMode && onEditItem && (
+                <button
+                  type="button"
+                  onClick={() => onEditItem(item)}
+                  className="p-1.5 text-gray-500 hover:text-[#16A36A] rounded-lg hover:bg-[#16A36A]/10 transition cursor-pointer"
+                  title="Editar nome ou categoria"
+                  aria-label="Editar item"
+                >
+                  <Edit3 className="w-4 h-4" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onDeleteItem(item.id)}

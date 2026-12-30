@@ -37,6 +37,7 @@ import { SupermarketModeView } from './components/SupermarketModeView';
 import { QuickAddDrawer } from './components/QuickAddDrawer';
 import { CreateListModal } from './components/CreateListModal';
 import { ShareListModal } from './components/ShareListModal';
+import { QRScannerModal } from './components/QRScannerModal';
 import { EditProfileModal } from './components/EditProfileModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { IntroWelcomeModal } from './components/IntroWelcomeModal';
@@ -117,6 +118,7 @@ export default function App() {
   const [isCreateListOpen, setIsCreateListOpen] = useState(false);
   const [editingList, setEditingList] = useState<ShoppingList | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [listToDelete, setListToDelete] = useState<{ id: string; name: string } | null>(null);
 
@@ -835,6 +837,18 @@ export default function App() {
     );
   };
 
+  const handleUpdateItemDetails = (
+    listId: string,
+    itemId: string,
+    updates: Partial<Pick<ListItem, 'name' | 'category' | 'unit' | 'quantity' | 'note'>>
+  ) => {
+    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
+    storageService.updateItem(listId, itemId, updates);
+    setLists(storageService.getLists());
+    const nextName = updates.name || item?.name || 'item';
+    syncListById(listId, 'edit_item', `Editou "${nextName}"`);
+  };
+
   const handleToggleBought = (listId: string, itemId: string) => {
     const target = lists.find(l => l.id === listId);
     if (!target) return;
@@ -928,8 +942,8 @@ export default function App() {
       lists.find(l => l.id === supermarketList.id) ||
       supermarketList;
 
-    const boughtCount = freshList.items.filter(i => i.isBought).length;
-    const itemsSum = freshList.items.reduce(
+    const finalizedItems = freshList.items.map(i => ({ ...i, isBought: true }));
+    const itemsSum = finalizedItems.reduce(
       (sum, i) => sum + (i.unitPrice ? i.unitPrice * i.quantity : 0),
       0
     );
@@ -943,17 +957,18 @@ export default function App() {
       budget: plannedBudget,
       totalEstimated: itemsSum,
       totalPaid: finalAmountPaid,
-      itemCount: freshList.items.length,
-      boughtItemCount: boughtCount,
-      items: freshList.items.map(i => ({ ...i })),
+      itemCount: finalizedItems.length,
+      boughtItemCount: finalizedItems.length,
+      items: finalizedItems,
       participants: freshList.members.map(m => m.name),
     });
 
-    // Mark list as completed
+    // Mark list and all its items as completed/bought
     storageService.updateList(freshList.id, {
       status: 'completed',
       finalAmountPaid,
       completedAt: Date.now(),
+      items: finalizedItems,
     });
 
     setLists(storageService.getLists());
@@ -1219,6 +1234,7 @@ export default function App() {
                       onToggleBought={itemId => handleToggleBought(currentList.id, itemId)}
                       onUpdateQuantity={(itemId, qty) => handleUpdateItemQuantity(currentList.id, itemId, qty)}
                       onUpdatePrice={(itemId, price) => handleUpdateItemPrice(currentList.id, itemId, price)}
+                      onUpdateItem={(itemId, updates) => handleUpdateItemDetails(currentList.id, itemId, updates)}
                       onDeleteItem={itemId => handleDeleteItem(currentList.id, itemId)}
                       onOpenQuickAdd={() => setIsQuickAddOpen(true)}
                       onOpenShareModal={() => setIsShareModalOpen(true)}
@@ -1240,6 +1256,7 @@ export default function App() {
                       onReopenList={handleReopenList}
                       onStartSupermarketMode={handleStartSupermarketMode}
                       onJoinSharedList={handleJoinSharedList}
+                      onOpenScanner={() => setIsQrScannerOpen(true)}
                     />
                   )}
                 </>
@@ -1344,8 +1361,16 @@ export default function App() {
           onClose={() => setIsShareModalOpen(false)}
           list={currentList}
           currentUserId={firebaseUser?.uid}
+          onOpenScanner={() => setIsQrScannerOpen(true)}
         />
       )}
+
+      {/* IN-APP QR CODE SCANNER (CONNECT TO PARTNER'S SHARED LIST) */}
+      <QRScannerModal
+        isOpen={isQrScannerOpen}
+        onClose={() => setIsQrScannerOpen(false)}
+        onCodeDetected={handleJoinSharedList}
+      />
 
       {/* EDIT PROFILE & AVATAR MODAL */}
       <EditProfileModal

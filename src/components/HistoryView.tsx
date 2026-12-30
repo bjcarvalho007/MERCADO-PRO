@@ -77,9 +77,8 @@ function resolveHistoryRecord(
     plannedBudget !== undefined ? plannedBudget - totalPaid : undefined;
 
   const itemCount = items.length || record.itemCount;
-  const boughtItemCount = items.length > 0
-    ? items.filter(i => i.isBought).length
-    : record.boughtItemCount;
+  // A finalized purchase in History is always concluded, so all listed items count as finalized
+  const boughtItemCount = itemCount;
 
   return {
     record,
@@ -266,7 +265,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   </h3>
 
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    {boughtItemCount} de {itemCount} itens comprados
+                    {itemCount} {itemCount === 1 ? 'item comprado' : 'itens comprados'}
                     {record.participants && record.participants.length > 0 && ` • Com: ${record.participants.join(', ')}`}
                   </p>
                 </div>
@@ -383,7 +382,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     {selectedResolved.record.name}
                   </h3>
                   <p className="text-xs text-gray-400">
-                    {selectedResolved.boughtItemCount} de {selectedResolved.itemCount} itens comprados
+                    {selectedResolved.itemCount} {selectedResolved.itemCount === 1 ? 'item comprado' : 'itens comprados'} • Compra finalizada
                   </p>
                 </div>
                 <button
@@ -483,32 +482,19 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     return (
                       <div
                         key={item.id || idx}
-                        className={`py-2.5 flex items-center justify-between gap-3 text-xs ${
-                          item.isBought ? '' : 'opacity-65'
-                        }`}
+                        className="py-2.5 flex items-center justify-between gap-3 text-xs"
                       >
                         <div className="flex items-start gap-2 min-w-0 flex-1">
-                          {item.isBought ? (
-                            <CheckCircle2 className="w-4 h-4 text-[#16A36A] shrink-0 mt-0.5" />
-                          ) : (
-                            <Circle className="w-4 h-4 text-gray-300 dark:text-gray-600 shrink-0 mt-0.5" />
-                          )}
+                          <CheckCircle2 className="w-4 h-4 text-[#16A36A] shrink-0 mt-0.5" />
                           <div className="min-w-0">
-                            <span
-                              className={`font-bold block break-words ${
-                                item.isBought
-                                  ? 'text-gray-900 dark:text-gray-100'
-                                  : 'text-gray-500 dark:text-gray-400'
-                              }`}
-                            >
+                            <span className="font-bold block break-words text-gray-900 dark:text-gray-100">
                               {item.name}
                             </span>
-                            <span className="text-[11px] text-gray-400 block">
+                            <span className="text-[11px] text-gray-500 dark:text-gray-400 block">
                               {item.quantity} {item.unit}
                               {hasPrice && item.quantity !== 1
                                 ? ` × ${formatCurrency(item.unitPrice || 0)}`
                                 : ''}
-                              {!item.isBought ? ' • Não comprado' : ''}
                             </span>
                           </div>
                         </div>
@@ -519,8 +505,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                               {formatCurrency(lineTotal)}
                             </span>
                           ) : (
-                            <span className="text-[11px] font-medium text-gray-400">
-                              Sem valor
+                            <span className="text-[11px] font-medium text-gray-400" title="Incluído no total pago da compra">
+                              —
                             </span>
                           )}
                         </div>

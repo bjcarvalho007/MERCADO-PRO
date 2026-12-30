@@ -3,6 +3,7 @@ import { CatalogItem, ShoppingList } from '../types';
 import { getCategoryById } from '../data/categories';
 import { CategoryIcon } from './CategoryIcon';
 import { CategoryCardsBrowser } from './CategoryCardsBrowser';
+import { EditItemModal } from './EditItemModal';
 import { storageService, normalizeItemName } from '../services/storage';
 import { soundService } from '../services/audio';
 import {
@@ -13,6 +14,7 @@ import {
   ArrowLeft,
   ListPlus,
   X,
+  Edit3,
 } from 'lucide-react';
 
 interface ProductsCatalogViewProps {
@@ -47,6 +49,7 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
   });
 
   const [addedToast, setAddedToast] = useState<string | null>(null);
+  const [editingCatalogItem, setEditingCatalogItem] = useState<CatalogItem | null>(null);
 
   const activeLists = lists.filter(l => l.status === 'active');
   const targetList = lists.find(l => l.id === targetListId);
@@ -318,6 +321,19 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
                         type="button"
                         onClick={e => {
                           e.stopPropagation();
+                          setEditingCatalogItem(item);
+                        }}
+                        className="p-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-500 hover:text-[#16A36A] hover:border-[#16A36A]/50 transition active:scale-90 cursor-pointer"
+                        title="Editar nome ou categoria do item"
+                        aria-label="Editar item"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
                           soundService.playAddSound();
                           handleToggleFavorite(item);
                         }}
@@ -368,9 +384,39 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
             onToggleFavorite={handleToggleFavorite}
             onAddItemToList={targetListId ? handleAddDirect : undefined}
             onAddCustomItem={handleCreateCustomItem}
+            onEditCatalogItem={item => setEditingCatalogItem(item)}
           />
         </div>
       )}
+
+      {/* Edit Catalog Item Modal */}
+      <EditItemModal
+        isOpen={Boolean(editingCatalogItem)}
+        item={
+          editingCatalogItem
+            ? {
+                id: editingCatalogItem.id,
+                name: editingCatalogItem.name,
+                category: editingCatalogItem.category,
+                unit: editingCatalogItem.defaultUnit,
+              }
+            : null
+        }
+        mode="catalog"
+        onClose={() => setEditingCatalogItem(null)}
+        onSave={(id, updates) => {
+          const updated = storageService.updateCatalogItem(id, {
+            name: updates.name,
+            category: updates.category,
+            defaultUnit: updates.unit,
+          });
+          if (updated) {
+            setCatalogItems([...storageService.getCustomCatalog()]);
+            soundService.playSuccessSound();
+            showToast(`"${updated.name}" atualizado!`);
+          }
+        }}
+      />
     </div>
   );
 };

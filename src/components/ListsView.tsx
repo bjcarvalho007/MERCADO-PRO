@@ -19,7 +19,8 @@ import {
   Loader2,
   X,
   AlertCircle,
-  Clock
+  Clock,
+  QrCode
 } from 'lucide-react';
 
 interface ListsViewProps {
@@ -32,6 +33,7 @@ interface ListsViewProps {
   onReopenList: (listId: string) => void;
   onStartSupermarketMode: (list: ShoppingList) => void;
   onJoinSharedList?: (code: string) => Promise<void>;
+  onOpenScanner?: () => void;
 }
 
 export const ListsView: React.FC<ListsViewProps> = ({
@@ -44,6 +46,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   onReopenList,
   onStartSupermarketMode,
   onJoinSharedList,
+  onOpenScanner,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTab, setFilterTab] = useState<'all' | 'active' | 'completed' | 'archived' | 'shared'>('all');
@@ -120,6 +123,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenScanner && (
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-[#16A36A]/45 text-[#16A36A] text-xs sm:text-sm font-bold hover:bg-[#16A36A]/15 active:scale-95 transition cursor-pointer"
+            >
+              <QrCode className="w-4 h-4 shrink-0" />
+              <span>Ler QR / Conectar</span>
+            </button>
+          )}
+
           {onJoinSharedList && (
             <button
               type="button"
