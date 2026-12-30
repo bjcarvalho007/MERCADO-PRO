@@ -8,6 +8,7 @@ import {
   EmailAuthProvider,
   sendPasswordResetEmail,
   verifyBeforeUpdateEmail,
+  sendEmailVerification,
   reload,
   deleteUser,
   onAuthStateChanged,
@@ -20,6 +21,39 @@ import { DEFAULT_USER } from './storage';
 import { clearCloudUserData } from './cloudSync';
 
 const SYNTHETIC_DOMAIN = 'usuarios.mercadopro.app';
+export const ADMIN_EMAIL = 'bjcarvalho007@gmail.com';
+
+export function isAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+export function isCurrentUserAdmin(): boolean {
+  return isAdminEmail(auth.currentUser?.email);
+}
+
+export async function sendAdminEmailVerification(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Entre na sua conta primeiro.');
+  try {
+    await sendEmailVerification(user);
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function reloadCurrentAuthUser(): Promise<{
+  email: string;
+  emailVerified: boolean;
+}> {
+  const user = auth.currentUser;
+  if (!user) return { email: '', emailVerified: false };
+  await reload(user);
+  return {
+    email: auth.currentUser?.email || '',
+    emailVerified: Boolean(auth.currentUser?.emailVerified),
+  };
+}
 
 export function isValidRealEmail(raw: string): boolean {
   const email = raw.trim().toLowerCase();

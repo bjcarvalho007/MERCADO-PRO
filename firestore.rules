@@ -13,6 +13,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'bjcarvalho007@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -97,8 +103,8 @@ service cloud.firestore {
 
     // Reserva atômica de nomes de usuário únicos
     match /usernames/{username} {
-      allow get: if isValidUsername(username);
-      allow list: if false;
+      allow get: if isValidUsername(username) || isAdmin();
+      allow list: if isAdmin();
       allow create: if isSignedIn()
         && isValidUsername(username)
         && !exists(/databases/$(database)/documents/usernames/$(username))
@@ -113,25 +119,25 @@ service cloud.firestore {
 
     // Códigos de convite para entrar via link, código ou QR Code
     match /invites/{inviteCode} {
-      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
-      allow list: if false;
+      allow get: if (isSignedIn() && isValidInviteCode(inviteCode)) || isAdmin();
+      allow list: if isAdmin();
       allow create: if isSignedIn()
         && isValidInviteCode(inviteCode)
         && isValidInvite(inviteCode, request.resource.data);
       allow update: if isSignedIn()
         && resource.data.ownerId == request.auth.uid
         && isValidInvite(inviteCode, request.resource.data);
-      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow delete: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isAdmin();
     }
 
     // Listas compartilhadas em tempo real (Casal & Família)
     match /sharedLists/{listId} {
-      // Só lista documentos em que o usuário é membro
-      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+      // Só lista documentos em que o usuário é membro (ou admin BJC)
+      allow list: if (isSignedIn() && request.auth.uid in resource.data.memberIds) || isAdmin();
 
-      // Membros leem livremente; usuário autenticado pode ler ao entrar via convite
-      allow get: if isSignedIn() && isValidId(listId)
-        && (request.auth.uid in resource.data.memberIds || resource.data.isShared == true);
+      // Membros leem livremente; usuário autenticado pode ler ao entrar via convite; admin lê tudo
+      allow get: if (isSignedIn() && isValidId(listId)
+        && (request.auth.uid in resource.data.memberIds || resource.data.isShared == true)) || isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(listId)
@@ -156,23 +162,23 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSignedIn()
+      allow delete: if (isSignedIn()
         && isValidId(listId)
-        && resource.data.ownerId == request.auth.uid;
+        && resource.data.ownerId == request.auth.uid) || isAdmin();
     }
 
     // Perfil e dados privados de cada usuário
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) && isValidId(userId)) || isAdmin();
+      allow list: if isAdmin();
       allow create, update: if isOwner(userId)
         && isValidId(userId)
         && isValidProfile(userId, request.resource.data);
       allow delete: if isOwner(userId) && isValidId(userId);
 
       match /lists/{listId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(listId);
+        allow list: if isOwner(userId) || isAdmin();
+        allow get: if (isOwner(userId) && isValidId(listId)) || isAdmin();
         allow create, update: if isOwner(userId)
           && isValidId(listId)
           && isValidPrivateList(userId, listId, request.resource.data);
@@ -180,8 +186,8 @@ service cloud.firestore {
       }
 
       match /history/{historyId} {
-        allow list: if isOwner(userId);
-        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId) || isAdmin();
+        allow get: if (isOwner(userId) && isValidId(historyId)) || isAdmin();
         allow create, update: if isOwner(userId)
           && isValidId(historyId)
           && isValidHistory(historyId, request.resource.data);
@@ -189,13 +195,22 @@ service cloud.firestore {
       }
 
       match /meta/{docId} {
-        allow get: if isOwner(userId) && docId == 'catalogPrefs';
-        allow list: if false;
+        allow get: if (isOwner(userId) && docId == 'catalogPrefs') || isAdmin();
+        allow list: if isAdmin();
         allow create, update: if isOwner(userId)
           && docId == 'catalogPrefs'
           && isValidCatalogPrefs(request.resource.data);
         allow delete: if isOwner(userId) && docId == 'catalogPrefs';
       }
+    }
+
+    // Consultas collectionGroup exclusivas para o admin BJC
+    match /{path=**}/lists/{listId} {
+      allow read: if isAdmin();
+    }
+
+    match /{path=**}/history/{historyId} {
+      allow read: if isAdmin();
     }
 
     match /{document=**} {

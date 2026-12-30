@@ -63,6 +63,8 @@ interface ProfileViewProps {
   onAccountDeleted?: () => void;
   onEmailReloginRequired?: (newEmail: string) => void;
   onForceSync?: () => void;
+  isAdmin?: boolean;
+  onOpenAdmin?: () => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -80,6 +82,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAccountDeleted,
   onEmailReloginRequired,
   onForceSync,
+  isAdmin = false,
+  onOpenAdmin,
 }) => {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -418,6 +422,38 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Exclusive BJC Admin Panel Card */}
+      {isAdmin && onOpenAdmin && (
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0F241B] via-[#133528] to-[#16A36A] text-white p-5 shadow-md shadow-[#16A36A]/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5 text-emerald-200" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-extrabold text-sm text-white">
+                  Painel Administrativo BJC
+                </span>
+                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-400/25 border border-emerald-300/30 text-emerald-100">
+                  Exclusivo
+                </span>
+              </div>
+              <p className="text-xs text-emerald-100/80 mt-0.5 leading-snug">
+                Veja todos os usuários cadastrados, listas privadas e compartilhadas, histórico global, convites e resumo do sistema.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#0F241B] hover:bg-emerald-50 font-extrabold text-xs shadow-xs transition active:scale-95 cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4 text-[#16A36A]" />
+            <span>Abrir Painel</span>
+          </button>
+        </div>
+      )}
 
       {/* Change Password & Security Card (when logged into cloud account) */}
       {isCloudAuthenticated && (

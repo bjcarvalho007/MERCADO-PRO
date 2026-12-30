@@ -11,7 +11,7 @@ import {
   isAppHiddenOrBackground,
 } from './services/notifications';
 import { testFirestoreConnection } from './services/firebase';
-import { subscribeAuthState, logoutUser, syncClaimDisplayName, isValidRealEmail } from './services/auth';
+import { subscribeAuthState, logoutUser, syncClaimDisplayName, isValidRealEmail, isAdminEmail } from './services/auth';
 import {
   pushProfileToCloud,
   pushListToCloud,
@@ -45,6 +45,7 @@ import { ListDetailView } from './components/ListDetailView';
 import { ProductsCatalogView } from './components/ProductsCatalogView';
 import { HistoryView } from './components/HistoryView';
 import { ProfileView } from './components/ProfileView';
+import { AdminDashboardView } from './components/AdminDashboardView';
 import { SupermarketModeView } from './components/SupermarketModeView';
 import { QuickAddDrawer } from './components/QuickAddDrawer';
 import { CreateListModal } from './components/CreateListModal';
@@ -70,6 +71,7 @@ const TAB_ORDER: Record<NavTab, number> = {
   catalog: 2,
   history: 3,
   profile: 4,
+  admin: 5,
 };
 
 const pageTransitionVariants = {
@@ -109,17 +111,19 @@ export default function App() {
   const [supermarketList, setSupermarketList] = useState<ShoppingList | null>(null);
 
   const navigateToTab = (tab: NavTab, nextListId: string | null = null) => {
+    const safeTab: NavTab =
+      tab === 'admin' && !isAdminEmail(firebaseUser?.email) ? 'dashboard' : tab;
     const currentRank = TAB_ORDER[activeTab];
-    const nextRank = TAB_ORDER[tab];
-    if (tab !== activeTab) {
+    const nextRank = TAB_ORDER[safeTab];
+    if (safeTab !== activeTab) {
       setNavDirection(nextRank >= currentRank ? 1 : -1);
     } else if (nextListId && !selectedListId) {
       setNavDirection(1);
     } else if (!nextListId && selectedListId) {
       setNavDirection(-1);
     }
-    setActiveTab(tab);
-    setSelectedListId(tab === 'lists' ? nextListId : null);
+    setActiveTab(safeTab);
+    setSelectedListId(safeTab === 'lists' ? nextListId : null);
   };
 
   // Core Data State
@@ -148,6 +152,13 @@ export default function App() {
   // Firebase Auth & Cloud Sync State
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+
+  useEffect(() => {
+    if (activeTab === 'admin' && !isAdminEmail(firebaseUser?.email)) {
+      setActiveTab('dashboard');
+      setSelectedListId(null);
+    }
+  }, [activeTab, firebaseUser]);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [hasDismissedAuth, setHasDismissedAuth] = useState(false);
   const suppressCatalogPushRef = useRef(false);
@@ -1598,6 +1609,7 @@ export default function App() {
           currentTheme={user.theme as ThemeMode}
           onToggleTheme={handleToggleTheme}
           onOpenFaq={() => setIsFaqOpen(true)}
+          isAdmin={isAdminEmail(firebaseUser?.email)}
         />
 
         {/* Dynamic View Container (proper mobile bottom padding so content never hides behind navigation/FAB) */}
@@ -1729,7 +1741,13 @@ export default function App() {
                       hydrateFromCloud(firebaseUser.uid, false);
                     }
                   }}
+                  isAdmin={isAdminEmail(firebaseUser?.email)}
+                  onOpenAdmin={() => navigateToTab('admin', null)}
                 />
+              )}
+
+              {activeTab === 'admin' && isAdminEmail(firebaseUser?.email) && (
+                <AdminDashboardView adminEmail={firebaseUser?.email || undefined} />
               )}
             </motion.div>
           </AnimatePresence>

@@ -11,12 +11,13 @@ import {
   WifiOff, 
   RefreshCw,
   ShoppingBag,
-  HelpCircle
+  HelpCircle,
+  ShieldCheck
 } from 'lucide-react';
 import { SyncState } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type NavTab = 'dashboard' | 'lists' | 'catalog' | 'history' | 'profile';
+export type NavTab = 'dashboard' | 'lists' | 'catalog' | 'history' | 'profile' | 'admin';
 
 interface NavigationProps {
   activeTab: NavTab;
@@ -27,6 +28,7 @@ interface NavigationProps {
   currentTheme?: 'light' | 'dark' | 'system';
   onToggleTheme?: () => void;
   onOpenFaq?: () => void;
+  isAdmin?: boolean;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({
@@ -38,6 +40,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   currentTheme = 'system',
   onToggleTheme,
   onOpenFaq,
+  isAdmin = false,
 }) => {
   const navItems = [
     { id: 'dashboard' as NavTab, label: 'Início', icon: Home },
@@ -78,6 +81,23 @@ export const Navigation: React.FC<NavigationProps> = ({
               <RefreshCw className="w-3 h-3 animate-spin" />
               <span>Sincronizando</span>
             </div>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onTabChange('admin')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border active:scale-95 transition cursor-pointer ${
+                activeTab === 'admin'
+                  ? 'bg-[#0F241B] text-emerald-300 border-emerald-400/60 shadow-xs'
+                  : 'bg-[#0F241B]/90 dark:bg-emerald-950/70 text-emerald-200 border-emerald-500/40 hover:bg-[#0F241B]'
+              }`}
+              title="Painel Administrativo BJC"
+              aria-label="Abrir Painel Administrativo BJC"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Admin</span>
+            </button>
           )}
 
           {onOpenFaq && (
@@ -214,6 +234,29 @@ export const Navigation: React.FC<NavigationProps> = ({
               </motion.button>
             );
           })}
+
+          {isAdmin && (
+            <div className="pt-3 mt-3 border-t border-gray-100 dark:border-gray-800">
+              <motion.button
+                type="button"
+                onClick={() => onTabChange('admin')}
+                whileTap={{ scale: 0.97 }}
+                className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-2xl font-bold text-sm transition-colors cursor-pointer border ${
+                  activeTab === 'admin'
+                    ? 'bg-[#0F241B] text-emerald-200 border-emerald-500/50 shadow-md shadow-[#16A36A]/15'
+                    : 'bg-[#0F241B]/5 dark:bg-emerald-950/30 text-[#0F241B] dark:text-emerald-200 border-emerald-500/25 hover:border-emerald-500/50 hover:bg-[#0F241B]/10 dark:hover:bg-emerald-950/50'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 stroke-[2.2]" />
+                  <span>Painel Admin</span>
+                </div>
+                <span className="px-1.5 py-0.5 text-[9px] font-black uppercase rounded-md bg-emerald-500/20 text-emerald-600 dark:text-emerald-300">
+                  BJC
+                </span>
+              </motion.button>
+            </div>
+          )}
         </nav>
 
         {/* Sync Status & PWA Install in Desktop Footer */}
