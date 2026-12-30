@@ -139,23 +139,13 @@ export const SupermarketModeView: React.FC<SupermarketModeViewProps> = ({
   // Quick-tap add from category cards or favorites shelf in supermarket mode
   const handleAddFavoriteInStore = (fav: CatalogItem) => {
     if (!onAddItem) return;
-    const existing = list.items.find(
-      i => normalizeItemName(i.name) === normalizeItemName(fav.name)
-    );
-
-    if (existing) {
-      onUpdateQuantity(existing.id, Math.round((existing.quantity + 1) * 10) / 10);
-      soundService.playAddSound();
-    } else {
-      onAddItem({
-        name: fav.name,
-        category: fav.category,
-        unit: fav.defaultUnit || 'un',
-        quantity: 1,
-        isBought: false,
-      });
-      soundService.playAddSound();
-    }
+    onAddItem({
+      name: fav.name,
+      category: fav.category,
+      unit: fav.defaultUnit || 'un',
+      quantity: 1,
+      isBought: false,
+    });
   };
 
   const handleToggleFavoriteInStore = (item: CatalogItem) => {
@@ -180,21 +170,13 @@ export const SupermarketModeView: React.FC<SupermarketModeViewProps> = ({
     });
     setCatalogItems([...storageService.getCustomCatalog()]);
 
-    const existing = list.items.find(
-      i => normalizeItemName(i.name) === normalizeItemName(itemName)
-    );
-    if (existing) {
-      onUpdateQuantity(existing.id, Math.round((existing.quantity + 1) * 10) / 10);
-    } else {
-      onAddItem({
-        name: itemName,
-        category: categoryId,
-        unit,
-        quantity: 1,
-        isBought: false,
-      });
-    }
-    soundService.playAddSound();
+    onAddItem({
+      name: itemName,
+      category: categoryId,
+      unit,
+      quantity: 1,
+      isBought: false,
+    });
   };
 
   const handleBatchAddFavsInStore = () => {

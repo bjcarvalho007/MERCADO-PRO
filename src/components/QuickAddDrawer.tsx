@@ -109,20 +109,6 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
 
   const handleDirectAddCatalogItem = (item: CatalogItem, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-
-    // Check for duplicate in existing items — never add a repeated row
-    const existing = existingItems.find(
-      i => normalizeItemName(i.name) === normalizeItemName(item.name)
-    );
-
-    if (existing) {
-      onUpdateExistingQuantity(existing.id, 1);
-      soundService.playAddSound();
-      setToastMessage(`✓ "${existing.name}" já na lista — quantidade aumentada!`);
-      setTimeout(() => setToastMessage(null), 2000);
-      return;
-    }
-
     commitAddItem(item.name, 1, item.defaultUnit, item.category, undefined, undefined);
   };
 
@@ -148,18 +134,7 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
       isFavorite: alsoFavorite,
     });
     setCatalogItems([...storageService.getCustomCatalog()]);
-
-    const existing = existingItems.find(
-      i => normalizeItemName(i.name) === normalizeItemName(itemName)
-    );
-    if (existing) {
-      onUpdateExistingQuantity(existing.id, 1);
-      soundService.playAddSound();
-      setToastMessage(`✓ Quantidade de "${existing.name}" aumentada!`);
-      setTimeout(() => setToastMessage(null), 2000);
-    } else {
-      commitAddItem(itemName, 1, unitForCat, catId, undefined, undefined);
-    }
+    commitAddItem(itemName, 1, unitForCat, catId, undefined, undefined);
   };
 
   const handleFormSubmit = (e?: React.FormEvent) => {
@@ -167,27 +142,7 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
     const cleanName = (name || searchTerm).trim();
     if (!cleanName) return;
 
-    // Check for duplicate in existing items of this list
-    const existing = existingItems.find(
-      i => normalizeItemName(i.name) === normalizeItemName(cleanName)
-    );
-
     const priceVal = parseCurrencyInput(unitPrice);
-
-    if (existing) {
-      setDuplicateWarning({
-        existingItem: existing,
-        pendingQuantity: quantity,
-        pendingItem: {
-          name: cleanName,
-          unit,
-          category,
-          price: priceVal,
-        }
-      });
-      return;
-    }
-
     commitAddItem(cleanName, quantity, unit, category, priceVal, note);
   };
 
@@ -199,7 +154,9 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
     price?: number,
     itemNote?: string
   ) => {
-    soundService.playAddSound();
+    const existsInList = existingItems.some(
+      i => normalizeItemName(i.name) === normalizeItemName(itemName)
+    );
     onAddItem({
       name: itemName,
       quantity: qty,
@@ -214,6 +171,10 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
         isCurrentUser: true,
       },
     });
+
+    if (existsInList) {
+      return;
+    }
 
     setToastMessage(`✓ "${itemName}" adicionado com sucesso!`);
     setTimeout(() => setToastMessage(null), 2200);

@@ -76,13 +76,10 @@ export const ProductsCatalogView: React.FC<ProductsCatalogViewProps> = ({
     const existing = targetList?.items.find(
       i => normalizeItemName(i.name) === normalizeItemName(item.name)
     );
-    soundService.playAddSound();
     onAddProductToList(targetListId, item, 1);
-    showToast(
-      existing
-        ? `"${item.name}" já estava na lista — quantidade atualizada!`
-        : `"${item.name}" adicionado à lista!`
-    );
+    if (!existing) {
+      showToast(`"${item.name}" adicionado à lista!`);
+    }
   };
 
   const handleCreateCustomItem = (name: string, categoryId: string, alsoFavorite = true) => {

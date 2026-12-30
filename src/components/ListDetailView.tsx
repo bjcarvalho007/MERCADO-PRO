@@ -121,61 +121,41 @@ export const ListDetailView: React.FC<ListDetailViewProps> = ({
     : [];
 
   const handleSelectInlineSuggestion = (item: CatalogItem) => {
-    const existing = list.items.find(i => normalizeItemName(i.name) === normalizeItemName(item.name));
-    if (existing) {
-      onUpdateQuantity(existing.id, Math.round((existing.quantity + 1) * 10) / 10);
-      showInlineToast(`"${existing.name}" já estava na lista — quantidade atualizada!`);
-    } else {
-      onAddItem({
-        name: item.name,
-        category: item.category,
-        quantity: 1,
-        unit: item.defaultUnit,
-        unitPrice: undefined, // Prices left clean so user enters real supermarket price in store
-        isBought: false,
-      });
-    }
-    soundService.playAddSound();
+    onAddItem({
+      name: item.name,
+      category: item.category,
+      quantity: 1,
+      unit: item.defaultUnit,
+      unitPrice: undefined, // Prices left clean so user enters real supermarket price in store
+      isBought: false,
+    });
     setInlineInput('');
   };
 
   const handleQuickAddNamedItem = (name: string) => {
-    const existing = list.items.find(i => normalizeItemName(i.name) === normalizeItemName(name));
-    if (existing) {
-      onUpdateQuantity(existing.id, Math.round((existing.quantity + 1) * 10) / 10);
-      showInlineToast(`"${existing.name}" já estava na lista — quantidade atualizada!`);
-    } else {
-      // If exact or close match in catalog, adopt category and unit
-      const matched = catalogList.find(c => normalizeItemName(c.name) === normalizeItemName(name));
-      onAddItem({
-        name: name.trim(),
-        category: matched ? matched.category : 'mercearia',
-        quantity: 1,
-        unit: matched ? matched.defaultUnit : 'un',
-        unitPrice: undefined, // Prices left clean
-        isBought: false,
-      });
-    }
-    soundService.playAddSound();
+    // If exact or close match in catalog, adopt category and unit
+    const matched = catalogList.find(c => normalizeItemName(c.name) === normalizeItemName(name));
+    onAddItem({
+      name: name.trim(),
+      category: matched ? matched.category : 'mercearia',
+      quantity: 1,
+      unit: matched ? matched.defaultUnit : 'un',
+      unitPrice: undefined, // Prices left clean
+      isBought: false,
+    });
     setInlineInput('');
   };
 
   // 1-Tap Add Favorite directly to list (with clean price!)
   const handleAddFavorite = (fav: CatalogItem) => {
-    const existing = list.items.find(i => normalizeItemName(i.name) === normalizeItemName(fav.name));
-    if (existing) {
-      onUpdateQuantity(existing.id, Math.round((existing.quantity + 1) * 10) / 10);
-    } else {
-      onAddItem({
-        name: fav.name,
-        category: fav.category,
-        quantity: 1,
-        unit: fav.defaultUnit,
-        unitPrice: undefined, // Clean price!
-        isBought: false,
-      });
-    }
-    soundService.playAddSound();
+    onAddItem({
+      name: fav.name,
+      category: fav.category,
+      quantity: 1,
+      unit: fav.defaultUnit,
+      unitPrice: undefined, // Clean price!
+      isBought: false,
+    });
   };
 
   // Batch Add all favorites that are not yet in the list
@@ -221,23 +201,14 @@ export const ListDetailView: React.FC<ListDetailViewProps> = ({
     });
     setCatalogItems([...storageService.getCustomCatalog()]);
 
-    const existing = list.items.find(
-      i => normalizeItemName(i.name) === normalizeItemName(itemName)
-    );
-    if (existing) {
-      onUpdateQuantity(existing.id, Math.round((existing.quantity + 1) * 10) / 10);
-      showInlineToast(`"${existing.name}" já estava na lista — quantidade atualizada!`);
-    } else {
-      onAddItem({
-        name: itemName,
-        category: categoryId,
-        quantity: 1,
-        unit,
-        unitPrice: undefined,
-        isBought: false,
-      });
-    }
-    soundService.playAddSound();
+    onAddItem({
+      name: itemName,
+      category: categoryId,
+      quantity: 1,
+      unit,
+      unitPrice: undefined,
+      isBought: false,
+    });
   };
 
   const remainingFavoritesCount = favorites.filter(

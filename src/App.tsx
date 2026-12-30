@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition } from './types';
-import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST } from './services/storage';
+import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST, normalizeItemName } from './services/storage';
 import { soundService } from './services/audio';
 import {
   registerServiceWorker,
@@ -59,6 +59,7 @@ import { GuidedTourOverlay } from './components/GuidedTourOverlay';
 import { AuthGateModal } from './components/AuthGateModal';
 import { SharedActivityCelebration, SharedCelebrationEvent } from './components/SharedActivityCelebration';
 import { FloatingInstallMascot } from './components/FloatingInstallMascot';
+import { DuplicateItemAlertModal, DuplicateItemPrompt } from './components/DuplicateItemAlertModal';
 import { Bell, Check, Users, Sparkles, X } from 'lucide-react';
 
 import { applyTheme, applyFontSize, ThemeMode, FontSizeScale } from './services/theme';
@@ -136,6 +137,7 @@ export default function App() {
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [listToDelete, setListToDelete] = useState<{ id: string; name: string } | null>(null);
   const [deleteAlert, setDeleteAlert] = useState<{ title: string; message: string } | null>(null);
+  const [duplicatePrompt, setDuplicatePrompt] = useState<DuplicateItemPrompt | null>(null);
 
   // App Startup Animated Intro (Runs every time the app is opened/initiated)
   const [showStartupIntro, setShowStartupIntro] = useState(true);
@@ -1081,17 +1083,124 @@ export default function App() {
     }
   };
 
+  const checkDuplicateAndPrompt = (
+    targetList: ShoppingList,
+    itemName: string,
+    pendingQty: number,
+    pendingNote?: string,
+    pendingUnitPrice?: number
+  ): boolean => {
+    const incomingKey = normalizeItemName(itemName);
+    const existing = targetList.items.find(i => normalizeItemName(i.name) === incomingKey);
+    if (!existing) return false;
+
+    const myNames = new Set(
+      [
+        userRef.current.name?.trim(),
+        userRef.current.username?.trim(),
+        'Você',
+        'voce',
+      ]
+        .filter(Boolean)
+        .map(s => (s as string).toLowerCase())
+    );
+    const addedByName = (existing.addedBy?.name || '').trim();
+    const addedByOther = Boolean(
+      targetList.isShared &&
+        addedByName &&
+        !myNames.has(addedByName.toLowerCase()) &&
+        !existing.addedBy?.isCurrentUser
+    );
+
+    setDuplicatePrompt({
+      id: `dup_${existing.id}_${Date.now()}`,
+      listId: targetList.id,
+      listName: targetList.name,
+      isShared: targetList.isShared,
+      existingItem: existing,
+      initialAddQty: pendingQty > 0 ? pendingQty : 1,
+      addedByOther,
+      otherPersonName: addedByName || 'Outra pessoa',
+      otherPersonAvatar: existing.addedBy?.avatar || 'avatar_cart',
+      pendingNote,
+      pendingUnitPrice,
+    });
+    return true;
+  };
+
+  const handleConfirmDuplicateAdd = (prompt: DuplicateItemPrompt, addQty: number) => {
+    const freshList = storageService.getListById(prompt.listId);
+    const existing = freshList?.items.find(i => i.id === prompt.existingItem.id);
+    if (!freshList || !existing) {
+      setDuplicatePrompt(null);
+      return;
+    }
+
+    const nextQty = Math.round((existing.quantity + addQty) * 100) / 100;
+    const updates: Partial<ListItem> = { quantity: nextQty };
+    if (!existing.note && prompt.pendingNote?.trim()) {
+      updates.note = prompt.pendingNote.trim();
+    }
+    if ((existing.unitPrice === undefined || existing.unitPrice <= 0) && prompt.pendingUnitPrice && prompt.pendingUnitPrice > 0) {
+      updates.unitPrice = prompt.pendingUnitPrice;
+    }
+
+    storageService.updateItem(prompt.listId, existing.id, updates);
+    setLists(storageService.getLists());
+    const addedLabel = Number.isInteger(addQty)
+      ? String(addQty)
+      : addQty.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    const totalLabel = Number.isInteger(nextQty)
+      ? String(nextQty)
+      : nextQty.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    syncListById(
+      prompt.listId,
+      'edit_item',
+      `Somou +${addedLabel} ${existing.unit} em "${existing.name}" (total: ${totalLabel})`
+    );
+    soundService.playSuccessSound();
+    setDuplicatePrompt(null);
+  };
+
   // ITEM OPERATIONS
-  const handleAddItemToList = (itemData: Omit<ListItem, 'id' | 'listId' | 'createdAt' | 'updatedAt'>) => {
-    let listId = targetListForQuickAdd?.id;
+  const handleAddItemToList = (
+    itemData: Omit<ListItem, 'id' | 'listId' | 'createdAt' | 'updatedAt'>,
+    explicitListId?: string
+  ) => {
+    let listId = explicitListId || targetListForQuickAdd?.id;
     if (!listId) {
       // Auto-create initial list if user adds item directly
-      const newList = storageService.createList({ name: 'Minhas Compras', ownerId: firebaseUser?.uid || user.id });
+      const newList = storageService.createList({ name: 'Minhas Compras', ownerId: firebaseUser?.uid || userRef.current.id });
       listId = newList.id;
       setSelectedListId(listId);
     }
-    storageService.addItemToList(listId, itemData);
+
+    const targetList = storageService.getListById(listId) || lists.find(l => l.id === listId);
+    if (
+      targetList &&
+      checkDuplicateAndPrompt(
+        targetList,
+        itemData.name,
+        itemData.quantity || 1,
+        itemData.note,
+        itemData.unitPrice
+      )
+    ) {
+      return;
+    }
+
+    const currentActor = userRef.current;
+    const enrichedItem: Omit<ListItem, 'id' | 'listId' | 'createdAt' | 'updatedAt'> = {
+      ...itemData,
+      addedBy: itemData.addedBy || {
+        name: currentActor.name?.trim() || currentActor.username || 'Você',
+        avatar: safeAvatarForCloud(currentActor.avatar),
+        isCurrentUser: true,
+      },
+    };
+    storageService.addItemToList(listId, enrichedItem);
     setLists(storageService.getLists());
+    soundService.playAddSound();
     syncListById(listId, 'add_item', `Adicionou ${itemData.quantity}x ${itemData.name}`);
   };
 
@@ -1175,6 +1284,12 @@ export default function App() {
 
   // CATALOG OPERATIONS
   const handleAddCatalogItemToList = (listId: string, catalogItem: CatalogItem, qty: number = 1) => {
+    const targetList = storageService.getListById(listId) || lists.find(l => l.id === listId);
+    if (targetList && checkDuplicateAndPrompt(targetList, catalogItem.name, qty)) {
+      return;
+    }
+
+    const currentActor = userRef.current;
     storageService.addItemToList(listId, {
       name: catalogItem.name,
       category: catalogItem.category,
@@ -1183,12 +1298,13 @@ export default function App() {
       unitPrice: undefined, // Prices start clean so user inputs the real supermarket price in-store
       isBought: false,
       addedBy: {
-        name: user.name,
-        avatar: safeAvatarForCloud(user.avatar),
+        name: currentActor.name?.trim() || currentActor.username || 'Você',
+        avatar: safeAvatarForCloud(currentActor.avatar),
         isCurrentUser: true,
       },
     });
     setLists(storageService.getLists());
+    soundService.playAddSound();
     syncListById(listId, 'add_item', `Adicionou ${qty}x ${catalogItem.name}`);
   };
 
@@ -1376,9 +1492,7 @@ export default function App() {
           onUpdatePrice={(itemId, price) => handleUpdateItemPrice(freshList.id, itemId, price)}
           onFinalizePurchase={handleFinalizePurchase}
           onAddItem={itemData => {
-            storageService.addItemToList(freshList.id, itemData);
-            setLists(storageService.getLists());
-            syncListById(freshList.id, 'add_item', `Adicionou ${itemData.quantity}x ${itemData.name}`);
+            handleAddItemToList(itemData, freshList.id);
           }}
           onDeleteItem={itemId => handleDeleteItem(freshList.id, itemId)}
           onOpenQuickAdd={() => setIsQuickAddOpen(true)}
@@ -1395,14 +1509,19 @@ export default function App() {
           listId={freshList.id}
           existingItems={freshList.items}
           onAddItem={itemData => {
-            storageService.addItemToList(freshList.id, itemData);
-            setLists(storageService.getLists());
-            syncListById(freshList.id, 'add_item', `Adicionou ${itemData.quantity}x ${itemData.name}`);
+            handleAddItemToList(itemData, freshList.id);
           }}
           onUpdateExistingQuantity={(itemId, addQty) => {
             handleIncreaseExistingItemQuantity(freshList.id, itemId, addQty);
           }}
           currentUser={{ name: user.name || 'Você', avatar: user.avatar || 'avatar_cart' }}
+        />
+
+        {/* DUPLICATE ITEM ALERT MODAL IN SUPERMARKET MODE */}
+        <DuplicateItemAlertModal
+          prompt={duplicatePrompt}
+          onConfirmAdd={handleConfirmDuplicateAdd}
+          onClose={() => setDuplicatePrompt(null)}
         />
 
         {/* INTRO & FAQ MODALS IN SUPERMARKET MODE */}
@@ -1738,6 +1857,13 @@ export default function App() {
           setIsAuthModalOpen(false);
         }}
         onAuthenticated={handleAuthenticated}
+      />
+
+      {/* DUPLICATE ITEM ALERT MODAL */}
+      <DuplicateItemAlertModal
+        prompt={duplicatePrompt}
+        onConfirmAdd={handleConfirmDuplicateAdd}
+        onClose={() => setDuplicatePrompt(null)}
       />
 
       {/* FLOATING INSTALL MASCOT (ONLY SHOWN WHEN APP IS NOT INSTALLED) */}
