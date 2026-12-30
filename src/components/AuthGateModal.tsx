@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   checkUsernameAvailability,
+  isValidRealEmail,
   loginWithUsername,
   normalizeUsername,
   registerWithUsername,
@@ -49,6 +50,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 }) => {
   const [mode, setMode] = useState<'register' | 'login' | 'forgot'>(initialMode);
   const [usernameInput, setUsernameInput] = useState('');
+  const [signupEmail, setSignupEmail] = useState(localPreferences?.email || '');
   const [displayName, setDisplayName] = useState(localPreferences?.name || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -71,6 +73,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
       setResetSent(false);
       setDisplayName(prev => prev || localPreferences?.name || '');
       if (localPreferences?.email) {
+        setSignupEmail(prev => prev || localPreferences.email || '');
         setRecoveryEmail(prev => prev || localPreferences.email || '');
       }
     } else {
@@ -133,21 +136,39 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   if (!isOpen || typeof document === 'undefined') return null;
 
   const normalizedPreview = normalizeUsername(usernameInput);
+  const isLoginIdentifierValid =
+    mode === 'login' &&
+    usernameInput.trim().length >= 3 &&
+    (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(usernameInput.trim()) ||
+      validateUsername(usernameInput.trim().replace(/^@/, '')).valid);
   const canSubmit =
     !isSubmitting &&
-    validateUsername(usernameInput).valid &&
     password.length >= 6 &&
-    (mode === 'login' || availability.status !== 'taken');
+    (mode === 'login'
+      ? isLoginIdentifierValid
+      : validateUsername(usernameInput).valid &&
+        isValidRealEmail(signupEmail) &&
+        availability.status !== 'taken');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
-    const validation = validateUsername(usernameInput);
-    if (!validation.valid) {
-      setErrorMessage(validation.message || 'Escolha um nome de usuário válido.');
+    if (mode === 'register') {
+      const validation = validateUsername(usernameInput);
+      if (!validation.valid) {
+        setErrorMessage(validation.message || 'Escolha um nome de usuário válido.');
+        return;
+      }
+      if (!isValidRealEmail(signupEmail)) {
+        setErrorMessage('Digite um e-mail real válido (ex: voce@gmail.com) para proteger e recuperar sua conta.');
+        return;
+      }
+    } else if (!usernameInput.trim()) {
+      setErrorMessage('Digite seu e-mail ou @usuário.');
       return;
     }
+
     if (password.length < 6) {
       setErrorMessage('A senha precisa ter pelo menos 6 caracteres.');
       return;
@@ -160,7 +181,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           usernameInput,
           displayName,
           password,
-          localPreferences
+          localPreferences,
+          signupEmail
         );
         setPassword('');
         onAuthenticated(firebaseUser, profile, true);
@@ -233,7 +255,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-emerald-50 mt-0.5 leading-snug">
-                Login fácil sem e-mail — seu nome é único e suas listas ficam salvas na nuvem.
+                Crie sua conta com e-mail real e @usuário único para recuperar a senha quando precisar.
               </p>
             </div>
           </div>
@@ -376,18 +398,23 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
         ) : (
         /* Form */
         <form onSubmit={handleSubmit} className="p-6 pt-4 space-y-4">
-          {/* Unique Username */}
+          {/* Unique Username (Register) OR Email/Username (Login) */}
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-gray-700 dark:text-gray-200">
-              Nome de usuário único <span className="text-[#16A36A]">*</span>
+              {mode === 'login' ? 'Seu e-mail ou @usuário' : 'Nome de usuário único'}{' '}
+              <span className="text-[#16A36A]">*</span>
             </label>
             <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-[#16A36A] select-none">
-                @
-              </span>
+              {mode === 'register' ? (
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-[#16A36A] select-none">
+                  @
+                </span>
+              ) : (
+                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              )}
               <input
                 type="text"
-                autoComplete="username"
+                autoComplete={mode === 'login' ? 'email' : 'username'}
                 autoCapitalize="none"
                 spellCheck={false}
                 value={usernameInput}
@@ -395,9 +422,9 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                   setUsernameInput(e.target.value);
                   setErrorMessage(null);
                 }}
-                placeholder="ex: carlos_silva"
-                maxLength={24}
-                className="w-full pl-8 pr-10 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-hidden focus:border-[#16A36A] focus:ring-2 focus:ring-[#16A36A]/20"
+                placeholder={mode === 'login' ? 'voce@gmail.com ou @usuario' : 'ex: carlos_silva'}
+                maxLength={mode === 'login' ? 120 : 24}
+                className={`w-full ${mode === 'register' ? 'pl-8' : 'pl-10'} pr-10 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-hidden focus:border-[#16A36A] focus:ring-2 focus:ring-[#16A36A]/20`}
               />
               {mode === 'register' && availability.status === 'checking' && (
                 <Loader2 className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 animate-spin" />
@@ -436,7 +463,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 )}
                 {availability.status === 'idle' && normalizedPreview && (
                   <p className="text-[11px] text-gray-400">
-                    Seu login será <strong>@{normalizedPreview}</strong>
+                    Seu identificador será <strong>@{normalizedPreview}</strong>
                   </p>
                 )}
                 {availability.status === 'idle' && !normalizedPreview && (
@@ -447,6 +474,45 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* Real E-mail (Register only — used for login & password reset) */}
+          <AnimatePresence initial={false}>
+            {mode === 'register' && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.18 }}
+                className="overflow-hidden"
+              >
+                <div className="space-y-1.5 pt-0.5">
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-200">
+                    Seu e-mail real <span className="text-[#16A36A]">*</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={signupEmail}
+                      onChange={e => {
+                        setSignupEmail(e.target.value);
+                        setErrorMessage(null);
+                      }}
+                      placeholder="voce@gmail.com"
+                      maxLength={120}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 text-sm font-semibold text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-hidden focus:border-[#16A36A] focus:ring-2 focus:ring-[#16A36A]/20"
+                    />
+                  </div>
+                  <p className="text-[11px] text-gray-400 leading-snug">
+                    É para este e-mail que vai o link caso você esqueça a senha.
+                  </p>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Display Name (register only) */}
           <AnimatePresence initial={false}>

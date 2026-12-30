@@ -60,6 +60,7 @@ interface ProfileViewProps {
   syncState?: SyncState;
   onOpenAuth?: () => void;
   onLogout?: () => void;
+  onAccountDeleted?: () => void;
   onForceSync?: () => void;
 }
 
@@ -75,6 +76,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   syncState = 'synced',
   onOpenAuth,
   onLogout,
+  onAccountDeleted,
   onForceSync,
 }) => {
   const [name, setName] = useState(user.name);
@@ -421,6 +423,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           username={user.username}
           userEmail={user.email}
           soundEnabled={soundEnabled}
+          onAccountDeleted={onAccountDeleted}
         />
       )}
 

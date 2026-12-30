@@ -11,12 +11,18 @@ import {
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
-import { doc, getDoc, runTransaction, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, deleteDoc, runTransaction, updateDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { UserProfile } from '../types';
 import { DEFAULT_USER } from './storage';
+import { clearCloudUserData } from './cloudSync';
 
 const SYNTHETIC_DOMAIN = 'usuarios.mercadopro.app';
+
+export function isValidRealEmail(raw: string): boolean {
+  const email = raw.trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !email.endsWith(`@${SYNTHETIC_DOMAIN}`);
+}
 
 export function normalizeUsername(raw: string): string {
   return raw
@@ -54,10 +60,12 @@ export function formatFirebaseAuthError(error: unknown): string {
   const msg = error instanceof Error ? error.message : String(error);
 
   if (code === 'auth/email-already-in-use' || msg.includes('USERNAME_TAKEN')) {
-    return 'Esse nome de usuário já está em uso. Escolha outro nome!';
+    return msg.includes('USERNAME_TAKEN')
+      ? 'Esse nome de usuário já está em uso. Escolha outro nome!'
+      : 'Esse e-mail já está cadastrado. Acesse a aba "Já tenho conta" para entrar ou recuperar a senha!';
   }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-    return 'Usuário ou senha incorretos. Confira e tente novamente.';
+    return 'E-mail/usuário ou senha incorretos. Confira e tente novamente.';
   }
   if (code === 'auth/weak-password') {
     return 'A senha precisa ter pelo menos 6 caracteres.';
@@ -135,11 +143,17 @@ export async function registerWithUsername(
   rawUsername: string,
   displayName: string,
   password: string,
-  localPreferences?: Partial<UserProfile>
+  localPreferences?: Partial<UserProfile>,
+  rawEmail?: string
 ): Promise<RegisterResult> {
   const validation = validateUsername(rawUsername);
   if (!validation.valid) {
     throw new Error(validation.message || 'Nome de usuário inválido.');
+  }
+
+  const cleanEmail = (rawEmail || '').trim().toLowerCase();
+  if (!cleanEmail || !isValidRealEmail(cleanEmail)) {
+    throw new Error('Digite um e-mail válido (ex: voce@gmail.com) para proteger e recuperar sua conta.');
   }
 
   const cleanDisplayName = (displayName.trim() || rawUsername.trim()).slice(0, 40);
@@ -163,9 +177,13 @@ export async function registerWithUsername(
     throw new Error(formatFirebaseAuthError(err));
   }
 
-  const syntheticEmail = usernameToSyntheticEmail(usernameKey);
-  const credential = await createUserWithEmailAndPassword(auth, syntheticEmail, password);
-  const firebaseUser = credential.user;
+  let firebaseUser: User;
+  try {
+    const credential = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    firebaseUser = credential.user;
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
 
   const profile: UserProfile = {
     ...DEFAULT_USER,
@@ -173,13 +191,14 @@ export async function registerWithUsername(
     fontSize: localPreferences?.fontSize || DEFAULT_USER.fontSize,
     avatar: localPreferences?.avatar || DEFAULT_USER.avatar,
     soundEnabled: localPreferences?.soundEnabled ?? DEFAULT_USER.soundEnabled,
+    soundTheme: localPreferences?.soundTheme || DEFAULT_USER.soundTheme,
     notificationsEnabled: localPreferences?.notificationsEnabled ?? DEFAULT_USER.notificationsEnabled,
     budgetAlert90: localPreferences?.budgetAlert90 ?? DEFAULT_USER.budgetAlert90,
     budgetAlert100: localPreferences?.budgetAlert100 ?? DEFAULT_USER.budgetAlert100,
     id: firebaseUser.uid,
     username: usernameKey,
     name: cleanDisplayName,
-    email: localPreferences?.email || '',
+    email: cleanEmail,
   };
 
   try {
@@ -219,22 +238,35 @@ export async function registerWithUsername(
 }
 
 export async function loginWithUsername(
-  rawUsername: string,
+  identifier: string,
   password: string
 ): Promise<RegisterResult> {
-  const validation = validateUsername(rawUsername);
-  if (!validation.valid) {
-    throw new Error(validation.message || 'Nome de usuário inválido.');
+  const trimmed = identifier.trim();
+  if (!trimmed) {
+    throw new Error('Digite seu e-mail ou nome de usuário.');
   }
   if (!password) {
     throw new Error('Digite sua senha.');
   }
 
-  const usernameKey = validation.normalized;
-  const syntheticEmail = usernameToSyntheticEmail(usernameKey);
+  const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+  let authEmail: string;
+  let fallbackUsername = '';
+
+  if (looksLikeEmail) {
+    authEmail = trimmed.toLowerCase();
+  } else {
+    const cleaned = trimmed.replace(/^@/, '');
+    const validation = validateUsername(cleaned);
+    if (!validation.valid) {
+      throw new Error(validation.message || 'Digite um e-mail válido ou seu @usuário.');
+    }
+    fallbackUsername = validation.normalized;
+    authEmail = usernameToSyntheticEmail(validation.normalized);
+  }
 
   try {
-    const credential = await signInWithEmailAndPassword(auth, syntheticEmail, password);
+    const credential = await signInWithEmailAndPassword(auth, authEmail, password);
     const firebaseUser = credential.user;
 
     const profileSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
@@ -246,15 +278,17 @@ export async function loginWithUsername(
         ...DEFAULT_USER,
         ...data,
         id: firebaseUser.uid,
-        username: data.username || usernameKey,
-        name: data.name || firebaseUser.displayName || usernameKey,
+        username: data.username || fallbackUsername || undefined,
+        name: data.name || firebaseUser.displayName || fallbackUsername || firebaseUser.email?.split('@')[0] || 'Usuário',
+        email: data.email || (firebaseUser.email && !firebaseUser.email.endsWith(`@${SYNTHETIC_DOMAIN}`) ? firebaseUser.email : ''),
       };
     } else {
       profile = {
         ...DEFAULT_USER,
         id: firebaseUser.uid,
-        username: usernameKey,
-        name: firebaseUser.displayName || usernameKey,
+        username: fallbackUsername || undefined,
+        name: firebaseUser.displayName || fallbackUsername || firebaseUser.email?.split('@')[0] || 'Usuário',
+        email: firebaseUser.email && !firebaseUser.email.endsWith(`@${SYNTHETIC_DOMAIN}`) ? firebaseUser.email : '',
       };
     }
 
@@ -331,6 +365,67 @@ export async function sendRealPasswordResetEmail(rawEmail: string): Promise<void
 export function isSyntheticAuthEmail(): boolean {
   const email = auth.currentUser?.email || '';
   return email.endsWith(`@${SYNTHETIC_DOMAIN}`);
+}
+
+export function getAuthEmail(): string {
+  const email = auth.currentUser?.email || '';
+  return email.endsWith(`@${SYNTHETIC_DOMAIN}`) ? '' : email;
+}
+
+/**
+ * Permanently deletes the current user's account, cloud data, username claim, and Firebase Auth record.
+ * Strictly verifies the user's current password on Firebase Auth before deleting anything.
+ */
+export async function deleteUserAccount(
+  currentPassword: string,
+  username?: string
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Entre na sua conta para excluir.');
+  }
+  if (!currentPassword) {
+    throw new Error('Digite sua senha atual para confirmar a exclusão da conta.');
+  }
+
+  try {
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+      throw new Error('Senha incorreta. Não foi possível excluir a conta.');
+    }
+    throw new Error(formatFirebaseAuthError(err));
+  }
+
+  const uid = user.uid;
+
+  // Clean up user-owned cloud data (private lists, owned shared lists + invites, history)
+  try {
+    await clearCloudUserData(uid);
+  } catch {
+    // Proceed so user account deletion isn't blocked if subcollections are already empty
+  }
+
+  // Delete catalogPrefs and profile document
+  await deleteDoc(doc(db, 'users', uid, 'meta', 'catalogPrefs')).catch(() => {});
+  await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+
+  // Free unique @username reservation
+  if (username) {
+    const normalized = normalizeUsername(username);
+    if (normalized) {
+      await deleteDoc(doc(db, 'usernames', normalized)).catch(() => {});
+    }
+  }
+
+  // Finally delete the Firebase Auth account permanently
+  try {
+    await deleteUser(user);
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
 }
 
 export async function logoutUser(): Promise<void> {

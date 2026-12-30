@@ -604,27 +604,47 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      await logoutUser();
-    } catch {
-      // Ignore logout error
+  const clearLocalSessionState = () => {
+    if (catalogPushTimerRef.current) {
+      window.clearTimeout(catalogPushTimerRef.current);
+      catalogPushTimerRef.current = null;
     }
     handledUidRef.current = null;
+    privateListsRef.current = [];
+    sharedListsRef.current = [];
+    seenActivityIdsRef.current.clear();
+    pendingInviteCodeRef.current = null;
     setFirebaseUser(null);
     suppressCatalogPushRef.current = true;
     storageService.resetAllData();
     suppressCatalogPushRef.current = false;
+    userRef.current = { ...DEFAULT_USER };
     setUser({ ...DEFAULT_USER });
     setLists([]);
     setHistory([]);
     setSelectedListId(null);
     setIsSupermarketMode(false);
     setSupermarketList(null);
+    setIsQuickAddOpen(false);
+    setIsQrScannerOpen(false);
     setActiveTab('dashboard');
     setSyncState('synced');
     setHasDismissedAuth(false);
     setIsAuthModalOpen(true);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logoutUser();
+    } catch {
+      // Ignore logout error
+    }
+    clearLocalSessionState();
+  };
+
+  const handleAccountDeleted = () => {
+    clearLocalSessionState();
+    triggerFamilyToast('MercadoPro', 'avatar_cart', 'Sua conta foi excluída permanentemente.');
   };
 
   const handleStartupIntroFinish = () => {
@@ -1403,6 +1423,7 @@ export default function App() {
                   syncState={syncState}
                   onOpenAuth={() => setIsAuthModalOpen(true)}
                   onLogout={handleLogout}
+                  onAccountDeleted={handleAccountDeleted}
                   onForceSync={() => {
                     if (firebaseUser) {
                       hydrateFromCloud(firebaseUser.uid, false);
