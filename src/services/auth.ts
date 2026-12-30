@@ -64,6 +64,15 @@ export function formatFirebaseAuthError(error: unknown): string {
   if (code === 'auth/operation-not-allowed') {
     return 'Ative "E-mail/senha" em Firebase Console → Authentication → Método de login para liberar o cadastro.';
   }
+  if (
+    code === 'auth/invalid-api-key' ||
+    code === 'auth/api-key-not-valid' ||
+    code === 'auth/api-key-expired' ||
+    msg.includes('API key not valid') ||
+    msg.includes('api-key-not-valid')
+  ) {
+    return 'A chave da API do Firebase está inválida, expirada ou bloqueada para este domínio. Confira a apiKey no Console do Firebase (Configurações do projeto → Seus apps) e na Vercel.';
+  }
   if (code === 'auth/network-request-failed' || msg.includes('offline')) {
     return 'Sem conexão com a internet no momento. Verifique sua rede e tente novamente.';
   }

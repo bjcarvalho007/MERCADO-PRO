@@ -136,6 +136,7 @@ export interface ShoppingHistoryRecord {
   listId: string;
   name: string;
   date: string;
+  budget?: number;
   totalEstimated: number;
   totalPaid: number;
   itemCount: number;

@@ -9,7 +9,6 @@ import {
   getDocFromServer,
   Firestore,
 } from 'firebase/firestore';
-import { getAnalytics, isSupported } from 'firebase/analytics';
 
 // Public Firebase Web Config for MercadoPro (project: mercado-pro2027).
 // Prefers VITE_FIREBASE_* environment variables (used on Vercel / local .env.local),
@@ -52,19 +51,6 @@ try {
 }
 
 export const db = firestoreInstance;
-
-// Initialize Analytics only when supported by the browser context
-if (typeof window !== 'undefined' && firebaseConfig.measurementId) {
-  isSupported()
-    .then(supported => {
-      if (supported) {
-        getAnalytics(app);
-      }
-    })
-    .catch(() => {
-      // Analytics is optional and may be blocked by extensions/privacy settings
-    });
-}
 
 export enum OperationType {
   CREATE = 'create',

@@ -922,27 +922,35 @@ export default function App() {
   const handleFinalizePurchase = (finalAmountPaid: number) => {
     if (!supermarketList) return;
 
-    // Record into history
-    const boughtCount = supermarketList.items.filter(i => i.isBought).length;
-    const totalEstimated = supermarketList.items.reduce(
+    // Always read the freshest list snapshot so real prices, quantities and bought flags are preserved
+    const freshList =
+      storageService.getListById(supermarketList.id) ||
+      lists.find(l => l.id === supermarketList.id) ||
+      supermarketList;
+
+    const boughtCount = freshList.items.filter(i => i.isBought).length;
+    const itemsSum = freshList.items.reduce(
       (sum, i) => sum + (i.unitPrice ? i.unitPrice * i.quantity : 0),
       0
     );
+    const plannedBudget =
+      freshList.budget || freshList.targetGoal || freshList.maxLimit || undefined;
 
     const record = storageService.addHistoryRecord({
-      listId: supermarketList.id,
-      name: supermarketList.name,
+      listId: freshList.id,
+      name: freshList.name,
       date: new Date().toISOString().split('T')[0],
-      totalEstimated,
+      budget: plannedBudget,
+      totalEstimated: itemsSum,
       totalPaid: finalAmountPaid,
-      itemCount: supermarketList.items.length,
+      itemCount: freshList.items.length,
       boughtItemCount: boughtCount,
-      items: supermarketList.items,
-      participants: supermarketList.members.map(m => m.name),
+      items: freshList.items.map(i => ({ ...i })),
+      participants: freshList.members.map(m => m.name),
     });
 
     // Mark list as completed
-    storageService.updateList(supermarketList.id, {
+    storageService.updateList(freshList.id, {
       status: 'completed',
       finalAmountPaid,
       completedAt: Date.now(),
@@ -951,7 +959,7 @@ export default function App() {
     setLists(storageService.getLists());
     setHistory(storageService.getHistory());
     if (firebaseUser) {
-      const updatedList = storageService.getListById(supermarketList.id);
+      const updatedList = storageService.getListById(freshList.id);
       runCloudTask(async () => {
         await pushHistoryToCloud(firebaseUser.uid, record);
         if (updatedList) await pushListToCloud(firebaseUser.uid, updatedList);
@@ -963,11 +971,19 @@ export default function App() {
 
   // REUSE HISTORY TRIP
   const handleReuseHistoryList = (record: ShoppingHistoryRecord) => {
+    const sourceList = lists.find(l => l.id === record.listId);
+    const sourceItems =
+      record.items.some(i => (i.unitPrice || 0) > 0) || !sourceList
+        ? record.items
+        : sourceList.items;
+    const plannedBudget =
+      record.budget || sourceList?.budget || sourceList?.targetGoal || record.totalPaid || undefined;
+
     const newList = storageService.createList({
       name: `${record.name} (Reaproveitada)`,
-      targetGoal: record.totalEstimated,
-      budget: record.totalPaid,
-      items: record.items.map(item => ({
+      targetGoal: plannedBudget,
+      budget: plannedBudget,
+      items: sourceItems.map(item => ({
         ...item,
         id: 'item_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
         isBought: false,
@@ -1240,6 +1256,7 @@ export default function App() {
               {activeTab === 'history' && (
                 <HistoryView
                   history={history}
+                  lists={lists}
                   onReuseHistoryList={handleReuseHistoryList}
                   onDeleteHistoryRecord={handleDeleteHistoryRecord}
                 />

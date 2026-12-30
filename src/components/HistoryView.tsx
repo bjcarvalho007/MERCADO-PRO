@@ -1,55 +1,155 @@
-import React, { useState } from 'react';
-import { ShoppingHistoryRecord } from '../types';
-import { 
-  Calendar, 
-  TrendingUp, 
-  Search, 
-  Copy, 
-  CheckCircle2, 
-  DollarSign, 
-  ShoppingBag, 
-  ChevronRight,
-  ArrowUpRight,
+import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { ShoppingHistoryRecord, ShoppingList, ListItem } from '../types';
+import {
+  Calendar,
+  TrendingUp,
+  Search,
+  Copy,
+  CheckCircle2,
+  DollarSign,
+  ShoppingBag,
   History,
-  Sparkles,
   Trash2,
   X,
-  Eye
+  Eye,
+  Wallet,
+  Circle,
 } from 'lucide-react';
 import { ConfirmModal } from './ConfirmModal';
 
 interface HistoryViewProps {
   history: ShoppingHistoryRecord[];
+  lists?: ShoppingList[];
   onReuseHistoryList: (record: ShoppingHistoryRecord) => void;
   onDeleteHistoryRecord: (recordId: string) => void;
 }
 
+interface ResolvedHistoryRecord {
+  record: ShoppingHistoryRecord;
+  items: ListItem[];
+  itemsSum: number;
+  plannedBudget?: number;
+  totalPaid: number;
+  budgetRemaining?: number; // plannedBudget - totalPaid (> 0 sobrou, < 0 passou)
+  itemCount: number;
+  boughtItemCount: number;
+}
+
+function resolveHistoryRecord(
+  record: ShoppingHistoryRecord,
+  listsById: Map<string, ShoppingList>
+): ResolvedHistoryRecord {
+  const sourceList = listsById.get(record.listId);
+
+  const recordHasPrices = record.items.some(i => (i.unitPrice || 0) > 0);
+  const recordHasBought = record.items.some(i => i.isBought);
+  const sourceHasPrices = sourceList ? sourceList.items.some(i => (i.unitPrice || 0) > 0) : false;
+  const sourceHasBought = sourceList ? sourceList.items.some(i => i.isBought) : false;
+
+  // Recover real items from original list for older records that had been saved from a stale snapshot
+  const items =
+    (recordHasPrices || recordHasBought || !sourceList || (!sourceHasPrices && !sourceHasBought))
+      ? record.items
+      : sourceList.items;
+
+  const itemsSum = items.reduce(
+    (sum, i) => sum + ((i.unitPrice || 0) > 0 ? (i.unitPrice || 0) * (i.quantity || 1) : 0),
+    0
+  );
+
+  const plannedBudgetRaw =
+    record.budget ??
+    sourceList?.budget ??
+    sourceList?.targetGoal ??
+    sourceList?.maxLimit ??
+    undefined;
+  const plannedBudget = plannedBudgetRaw && plannedBudgetRaw > 0 ? plannedBudgetRaw : undefined;
+
+  const totalPaid =
+    record.totalPaid && record.totalPaid > 0
+      ? record.totalPaid
+      : sourceList?.finalAmountPaid && sourceList.finalAmountPaid > 0
+      ? sourceList.finalAmountPaid
+      : itemsSum;
+
+  const budgetRemaining =
+    plannedBudget !== undefined ? plannedBudget - totalPaid : undefined;
+
+  const itemCount = items.length || record.itemCount;
+  const boughtItemCount = items.length > 0
+    ? items.filter(i => i.isBought).length
+    : record.boughtItemCount;
+
+  return {
+    record,
+    items,
+    itemsSum,
+    plannedBudget,
+    totalPaid,
+    budgetRemaining,
+    itemCount,
+    boughtItemCount,
+  };
+}
+
 export const HistoryView: React.FC<HistoryViewProps> = ({
   history,
+  lists = [],
   onReuseHistoryList,
   onDeleteHistoryRecord,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedRecord, setSelectedRecord] = useState<ShoppingHistoryRecord | null>(null);
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [recordToDelete, setRecordToDelete] = useState<ShoppingHistoryRecord | null>(null);
+
+  const listsById = useMemo(() => {
+    const map = new Map<string, ShoppingList>();
+    lists.forEach(l => map.set(l.id, l));
+    return map;
+  }, [lists]);
+
+  const resolvedAll = useMemo(
+    () => history.map(r => resolveHistoryRecord(r, listsById)),
+    [history, listsById]
+  );
+
+  const selectedResolved = useMemo(
+    () => (selectedRecordId ? resolvedAll.find(r => r.record.id === selectedRecordId) || null : null),
+    [selectedRecordId, resolvedAll]
+  );
+
+  useEffect(() => {
+    if (!selectedResolved) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedRecordId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [selectedResolved]);
 
   const formatCurrency = (val: number) => {
     return val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
 
-  const filtered = history.filter(record => {
+  const filtered = resolvedAll.filter(({ record, items }) => {
     if (!searchTerm.trim()) return true;
     const q = searchTerm.toLowerCase();
     return (
       record.name.toLowerCase().includes(q) ||
-      record.items.some(i => i.name.toLowerCase().includes(q))
+      items.some(i => i.name.toLowerCase().includes(q))
     );
   });
 
-  // Calculate stats
-  const totalSpentAllTime = history.reduce((sum, h) => sum + (h.totalPaid || h.totalEstimated), 0);
-  const averageTrip = history.length > 0 ? totalSpentAllTime / history.length : 0;
-  const totalItemsBought = history.reduce((sum, h) => sum + h.boughtItemCount, 0);
+  // Aggregate stats using accurate resolved numbers
+  const totalSpentAllTime = resolvedAll.reduce((sum, r) => sum + r.totalPaid, 0);
+  const averageTrip = resolvedAll.length > 0 ? totalSpentAllTime / resolvedAll.length : 0;
+  const totalItemsBought = resolvedAll.reduce((sum, r) => sum + r.boughtItemCount, 0);
 
   return (
     <div className="space-y-6 pb-24 md:pb-8">
@@ -59,7 +159,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           Histórico de Compras
         </h2>
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Acompanhe suas compras passadas e evolução de gastos
+          Veja o orçamento planejado, quanto foi gasto e todos os itens com seus valores reais
         </p>
       </div>
 
@@ -78,7 +178,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             {formatCurrency(totalSpentAllTime)}
           </span>
           <span className="text-[11px] text-gray-400 block mt-1">
-            em {history.length} compras concluídas
+            em {history.length} {history.length === 1 ? 'compra concluída' : 'compras concluídas'}
           </span>
         </div>
 
@@ -142,59 +242,74 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
-          {filtered.map(record => {
-            const difference = (record.totalPaid || 0) - record.totalEstimated;
+          {filtered.map(resolved => {
+            const { record, plannedBudget, totalPaid, budgetRemaining, itemCount, boughtItemCount } = resolved;
             return (
               <div
                 key={record.id}
                 className="bg-white dark:bg-[#1D2521] border border-gray-100 dark:border-gray-800 rounded-3xl p-5 shadow-xs transition hover:border-[#16A36A]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
                     <span className="text-xs font-semibold text-gray-400 flex items-center gap-1">
                       <Calendar className="w-3.5 h-3.5" />
                       {record.date}
                     </span>
-                    <span className="text-[11px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-[#16A36A] px-2.5 py-0.5 rounded-full">
+                      <CheckCircle2 className="w-3 h-3" />
                       Concluída
                     </span>
                   </div>
 
-                  <h3 className="font-bold text-base text-gray-900 dark:text-white">
+                  <h3 className="font-bold text-base text-gray-900 dark:text-white break-words">
                     {record.name}
                   </h3>
 
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    {record.boughtItemCount} de {record.itemCount} itens comprados
+                    {boughtItemCount} de {itemCount} itens comprados
                     {record.participants && record.participants.length > 0 && ` • Com: ${record.participants.join(', ')}`}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-4">
-                  <div className="text-right">
-                    <span className="text-[11px] text-gray-400 block">Total Efetivo Pago</span>
-                    <span className="text-lg font-black text-gray-900 dark:text-white">
-                      {formatCurrency(record.totalPaid || record.totalEstimated)}
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 sm:gap-4">
+                  <div className="text-left sm:text-right">
+                    <span className="text-[11px] text-gray-400 block">Total Pago</span>
+                    <span className="text-lg font-black text-gray-900 dark:text-white block leading-tight">
+                      {formatCurrency(totalPaid)}
                     </span>
-                    {difference !== 0 && (
-                      <span className={`text-[10px] block font-semibold ${difference > 0 ? 'text-[#E05252]' : 'text-[#16A36A]'}`}>
-                        {difference > 0 ? `+ ${formatCurrency(difference)} do est.` : `- ${formatCurrency(Math.abs(difference))} de economia`}
-                      </span>
-                    )}
+                    {plannedBudget !== undefined && budgetRemaining !== undefined ? (
+                      <div className="mt-0.5 space-y-0.5">
+                        <span className="text-[11px] text-gray-500 dark:text-gray-400 block">
+                          Orçamento: <strong className="text-gray-700 dark:text-gray-200">{formatCurrency(plannedBudget)}</strong>
+                        </span>
+                        <span
+                          className={`text-[11px] block font-bold ${
+                            budgetRemaining >= 0 ? 'text-[#16A36A]' : 'text-[#E05252]'
+                          }`}
+                        >
+                          {budgetRemaining > 0
+                            ? `Sobrou ${formatCurrency(budgetRemaining)}`
+                            : budgetRemaining < 0
+                            ? `Passou ${formatCurrency(Math.abs(budgetRemaining))}`
+                            : 'No limite exato'}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setSelectedRecord(record)}
-                      className="p-2 rounded-xl text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 transition active:scale-95"
-                      title="Ver detalhes dos itens"
+                      onClick={() => setSelectedRecordId(record.id)}
+                      className="p-2 rounded-xl text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 transition active:scale-95 cursor-pointer"
+                      title="Ver detalhes dos itens e valores"
+                      aria-label="Ver detalhes da compra"
                     >
                       <Eye className="w-4 h-4" />
                     </button>
 
                     <button
                       onClick={() => onReuseHistoryList(record)}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16A36A]/10 hover:bg-[#16A36A] text-[#16A36A] hover:text-white text-xs font-bold transition active:scale-95"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16A36A]/10 hover:bg-[#16A36A] text-[#16A36A] hover:text-white text-xs font-bold transition active:scale-95 cursor-pointer"
                       title="Criar nova lista idêntica a partir desta compra antiga"
                     >
                       <Copy className="w-3.5 h-3.5" />
@@ -202,11 +317,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                     </button>
 
                     <button
-                      onClick={(e) => {
+                      onClick={e => {
                         e.stopPropagation();
                         setRecordToDelete(record);
                       }}
-                      className="p-2 rounded-xl text-[#E05252] hover:bg-[#E05252]/10 transition active:scale-95"
+                      className="p-2 rounded-xl text-[#E05252] hover:bg-[#E05252]/10 transition active:scale-95 cursor-pointer"
                       title="Apagar esta compra do histórico"
                       aria-label="Apagar lista do histórico"
                     >
@@ -231,8 +346,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         onConfirm={() => {
           if (recordToDelete) {
             onDeleteHistoryRecord(recordToDelete.id);
-            if (selectedRecord?.id === recordToDelete.id) {
-              setSelectedRecord(null);
+            if (selectedRecordId === recordToDelete.id) {
+              setSelectedRecordId(null);
             }
             setRecordToDelete(null);
           }
@@ -240,97 +355,204 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         onClose={() => setRecordToDelete(null)}
       />
 
-      {/* Trip Details Modal */}
-      {selectedRecord && (
-        <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in"
-          onClick={() => setSelectedRecord(null)}
-        >
-          <div 
-            className="w-full max-w-lg bg-white dark:bg-[#1D2521] rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-800 p-6 space-y-4 max-h-[85vh] flex flex-col"
-            onClick={e => e.stopPropagation()}
+      {/* Trip Details Modal (portaled so it always centers on viewport) */}
+      {typeof document !== 'undefined' &&
+        selectedResolved &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in"
+            onClick={() => setSelectedRecordId(null)}
           >
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="text-xs font-bold text-[#16A36A] flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5" />
-                  {selectedRecord.date}
-                </span>
-                <h3 className="font-extrabold text-xl text-gray-900 dark:text-white mt-1">
-                  {selectedRecord.name}
-                </h3>
-                <p className="text-xs text-gray-400">
-                  {selectedRecord.boughtItemCount} de {selectedRecord.itemCount} itens comprados
-                </p>
-              </div>
-              <button
-                onClick={() => setSelectedRecord(null)}
-                className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-3 bg-gray-50 dark:bg-black/20 rounded-2xl flex items-center justify-between">
-              <div>
-                <span className="text-[11px] text-gray-400 block font-medium">Total Pago na Compra</span>
-                <span className="text-xl font-black text-[#16A36A]">
-                  {formatCurrency(selectedRecord.totalPaid || selectedRecord.totalEstimated)}
-                </span>
-              </div>
-              <div className="text-right">
-                <span className="text-[11px] text-gray-400 block font-medium">Estimado Inicial</span>
-                <span className="text-sm font-bold text-gray-500">
-                  {formatCurrency(selectedRecord.totalEstimated)}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto space-y-2 pr-1 divide-y divide-gray-100 dark:divide-gray-800">
-              <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider pt-2">
-                Itens desta Compra
-              </h4>
-              {selectedRecord.items.map((item, idx) => (
-                <div key={item.id || idx} className="pt-2 flex items-center justify-between text-xs">
-                  <div>
-                    <span className="font-bold text-gray-800 dark:text-gray-200 block">
-                      {item.name}
+            <div
+              className="w-full max-w-lg bg-white dark:bg-[#1D2521] rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-800 p-5 sm:p-6 space-y-4 max-h-[88vh] flex flex-col"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-[#16A36A] flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5" />
+                      {selectedResolved.record.date}
                     </span>
-                    <span className="text-[10px] text-gray-400">
-                      {item.quantity} {item.unit}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-white bg-[#16A36A] px-2 py-0.5 rounded-full">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Concluída
                     </span>
                   </div>
-                  <span className="font-extrabold text-gray-900 dark:text-white">
-                    {formatCurrency((item.unitPrice || 0) * (item.quantity || 1))}
-                  </span>
+                  <h3 className="font-extrabold text-lg sm:text-xl text-gray-900 dark:text-white mt-1 break-words">
+                    {selectedResolved.record.name}
+                  </h3>
+                  <p className="text-xs text-gray-400">
+                    {selectedResolved.boughtItemCount} de {selectedResolved.itemCount} itens comprados
+                  </p>
                 </div>
-              ))}
-            </div>
+                <button
+                  onClick={() => setSelectedRecordId(null)}
+                  className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer shrink-0"
+                  aria-label="Fechar detalhes"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
 
-            <div className="flex items-center gap-2 pt-3 border-t border-gray-100 dark:border-gray-800">
-              <button
-                onClick={() => {
-                  setRecordToDelete(selectedRecord);
-                }}
-                className="px-3.5 py-2.5 rounded-xl text-[#E05252] hover:bg-[#E05252]/10 text-xs font-bold transition flex items-center gap-1.5"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Apagar do Histórico</span>
-              </button>
-              <button
-                onClick={() => {
-                  onReuseHistoryList(selectedRecord);
-                  setSelectedRecord(null);
-                }}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-[#16A36A] text-white text-xs font-bold hover:bg-[#138a59] transition flex items-center justify-center gap-1.5 shadow-sm shadow-[#16A36A]/20"
-              >
-                <Copy className="w-4 h-4" />
-                <span>Reaproveitar como Nova Lista</span>
-              </button>
+              {/* Financial Summary Box: Orçamento / Valor para gastar, Total Pago, Sobrou ou Passou */}
+              <div className="p-3.5 bg-gray-50 dark:bg-black/25 rounded-2xl border border-gray-100 dark:border-gray-800 space-y-2.5 shrink-0">
+                <div
+                  className={`grid gap-2.5 ${
+                    selectedResolved.plannedBudget !== undefined ? 'grid-cols-3' : 'grid-cols-2'
+                  }`}
+                >
+                  {selectedResolved.plannedBudget !== undefined && (
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wide flex items-center gap-1">
+                        <Wallet className="w-3 h-3 shrink-0" />
+                        <span className="truncate">Para Gastar</span>
+                      </span>
+                      <span className="text-sm sm:text-base font-extrabold text-gray-800 dark:text-gray-100 block mt-0.5">
+                        {formatCurrency(selectedResolved.plannedBudget)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wide block">
+                      Total Pago
+                    </span>
+                    <span className="text-sm sm:text-base font-black text-[#16A36A] block mt-0.5">
+                      {formatCurrency(selectedResolved.totalPaid)}
+                    </span>
+                  </div>
+
+                  {selectedResolved.plannedBudget !== undefined &&
+                  selectedResolved.budgetRemaining !== undefined ? (
+                    <div className="min-w-0 text-right">
+                      <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wide block">
+                        {selectedResolved.budgetRemaining > 0
+                          ? 'Sobrou'
+                          : selectedResolved.budgetRemaining < 0
+                          ? 'Passou'
+                          : 'Saldo'}
+                      </span>
+                      <span
+                        className={`text-sm sm:text-base font-black block mt-0.5 ${
+                          selectedResolved.budgetRemaining >= 0
+                            ? 'text-[#16A36A]'
+                            : 'text-[#E05252]'
+                        }`}
+                      >
+                        {formatCurrency(Math.abs(selectedResolved.budgetRemaining))}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="min-w-0 text-right">
+                      <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wide block">
+                        Soma dos Itens
+                      </span>
+                      <span className="text-sm sm:text-base font-extrabold text-gray-700 dark:text-gray-200 block mt-0.5">
+                        {formatCurrency(selectedResolved.itemsSum)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {selectedResolved.plannedBudget !== undefined &&
+                  selectedResolved.itemsSum > 0 &&
+                  Math.abs(selectedResolved.itemsSum - selectedResolved.totalPaid) > 0.01 && (
+                    <div className="pt-2 border-t border-gray-200/70 dark:border-gray-800 flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400">
+                      <span>Soma dos itens com preço na lista:</span>
+                      <strong className="text-gray-700 dark:text-gray-200">
+                        {formatCurrency(selectedResolved.itemsSum)}
+                      </strong>
+                    </div>
+                  )}
+              </div>
+
+              {/* Items List with exact values from the list */}
+              <div className="flex-1 overflow-y-auto pr-1 divide-y divide-gray-100 dark:divide-gray-800">
+                <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider pb-2">
+                  Itens desta Compra ({selectedResolved.items.length})
+                </h4>
+                {selectedResolved.items.length === 0 ? (
+                  <p className="text-xs text-gray-400 py-6 text-center">
+                    Nenhum item registrado nesta compra.
+                  </p>
+                ) : (
+                  selectedResolved.items.map((item, idx) => {
+                    const hasPrice = (item.unitPrice || 0) > 0;
+                    const lineTotal = hasPrice ? (item.unitPrice || 0) * (item.quantity || 1) : 0;
+                    return (
+                      <div
+                        key={item.id || idx}
+                        className={`py-2.5 flex items-center justify-between gap-3 text-xs ${
+                          item.isBought ? '' : 'opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          {item.isBought ? (
+                            <CheckCircle2 className="w-4 h-4 text-[#16A36A] shrink-0 mt-0.5" />
+                          ) : (
+                            <Circle className="w-4 h-4 text-gray-300 dark:text-gray-600 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <span
+                              className={`font-bold block break-words ${
+                                item.isBought
+                                  ? 'text-gray-900 dark:text-gray-100'
+                                  : 'text-gray-500 dark:text-gray-400'
+                              }`}
+                            >
+                              {item.name}
+                            </span>
+                            <span className="text-[11px] text-gray-400 block">
+                              {item.quantity} {item.unit}
+                              {hasPrice && item.quantity !== 1
+                                ? ` × ${formatCurrency(item.unitPrice || 0)}`
+                                : ''}
+                              {!item.isBought ? ' • Não comprado' : ''}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          {hasPrice ? (
+                            <span className="font-extrabold text-gray-900 dark:text-white">
+                              {formatCurrency(lineTotal)}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-medium text-gray-400">
+                              Sem valor
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-gray-100 dark:border-gray-800 shrink-0">
+                <button
+                  onClick={() => setRecordToDelete(selectedResolved.record)}
+                  className="px-3.5 py-2.5 rounded-xl text-[#E05252] hover:bg-[#E05252]/10 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Apagar</span>
+                </button>
+                <button
+                  onClick={() => {
+                    onReuseHistoryList(selectedResolved.record);
+                    setSelectedRecordId(null);
+                  }}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#16A36A] text-white text-xs font-bold hover:bg-[#138a59] transition flex items-center justify-center gap-1.5 shadow-sm shadow-[#16A36A]/20 cursor-pointer"
+                >
+                  <Copy className="w-4 h-4" />
+                  <span>Reaproveitar como Nova Lista</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
