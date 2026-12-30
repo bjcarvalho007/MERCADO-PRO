@@ -6,8 +6,12 @@ import {
   setDoc,
   deleteDoc,
   writeBatch,
+  runTransaction,
   query,
+  where,
   limit,
+  onSnapshot,
+  Unsubscribe,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, stripUndefined } from './firebase';
 import {
@@ -15,12 +19,15 @@ import {
   ShoppingHistoryRecord,
   UserProfile,
   CatalogItem,
+  ActivityLogItem,
+  ListMember,
 } from '../types';
 import { INITIAL_CATALOG } from '../data/catalog';
 
 const MAX_LISTS_PULL = 100;
 const MAX_HISTORY_PULL = 100;
-const MAX_AVATAR_BASE64_LENGTH = 380000;
+const MAX_AVATAR_BYTES = 135000;
+const MAX_RECENT_ACTIVITY = 30;
 
 export interface CloudUserSnapshot {
   profile: UserProfile | null;
@@ -32,19 +39,105 @@ export interface CloudUserSnapshot {
   } | null;
 }
 
-export function sanitizeProfileForCloud(profile: UserProfile): UserProfile & { updatedAt: number } {
-  // Prevent oversized base64 images from hitting Firestore's 1MB document limit
-  const safeAvatar =
-    profile.avatar && profile.avatar.length > MAX_AVATAR_BASE64_LENGTH
-      ? 'avatar_cart'
-      : profile.avatar || 'avatar_cart';
+export function normalizeInviteCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
+}
 
+export function safeAvatarForCloud(avatar?: string): string {
+  if (!avatar) return 'avatar_cart';
+  if (avatar.length > MAX_AVATAR_BYTES) return 'avatar_cart';
+  return avatar;
+}
+
+export function sanitizeProfileForCloud(profile: UserProfile): UserProfile & { updatedAt: number } {
   return stripUndefined({
     ...profile,
-    avatar: safeAvatar,
+    avatar: safeAvatarForCloud(profile.avatar),
     name: (profile.name || '').slice(0, 60),
     email: (profile.email || '').slice(0, 120),
     updatedAt: Date.now(),
+  });
+}
+
+export function createActivityEntry(
+  listId: string,
+  user: UserProfile,
+  action: ActivityLogItem['action'],
+  details: string
+): ActivityLogItem {
+  return {
+    id: `act_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    listId,
+    userName: user.name?.trim() || user.username || 'Alguém',
+    userAvatar: safeAvatarForCloud(user.avatar),
+    action,
+    details: details.slice(0, 140),
+    timestamp: Date.now(),
+  };
+}
+
+export function appendActivity(
+  list: ShoppingList,
+  entry?: ActivityLogItem | null
+): ActivityLogItem[] {
+  const existing = Array.isArray(list.recentActivity) ? list.recentActivity : [];
+  if (!entry) return existing.slice(0, MAX_RECENT_ACTIVITY);
+  return [entry, ...existing.filter(a => a.id !== entry.id)].slice(0, MAX_RECENT_ACTIVITY);
+}
+
+function buildSharedListPayload(
+  list: ShoppingList,
+  actorUid: string,
+  actorProfile?: UserProfile,
+  activityEntry?: ActivityLogItem | null
+): ShoppingList {
+  const ownerId = list.ownerId && list.ownerId !== 'usr_me' ? list.ownerId : actorUid;
+  const inviteCode = normalizeInviteCode(list.inviteCode || `MP-${Math.floor(1000 + Math.random() * 9000)}`);
+  const existingMemberIds = Array.isArray(list.memberIds) ? list.memberIds.filter(Boolean) : [];
+  const memberIdsSet = new Set<string>([ownerId, ...existingMemberIds]);
+  if (actorUid) memberIdsSet.add(actorUid);
+  const memberIds = Array.from(memberIdsSet).slice(0, 20);
+
+  const existingMembers = Array.isArray(list.members) ? list.members : [];
+  const normalizedMembers: ListMember[] = existingMembers
+    .map(m => ({
+      ...m,
+      id: m.id === 'usr_me' ? ownerId : m.id,
+      avatar: safeAvatarForCloud(m.avatar),
+      name: (m.name || 'Usuário').slice(0, 60),
+    }))
+    .filter((m, idx, arr) => arr.findIndex(x => x.id === m.id) === idx);
+
+  if (actorUid && actorProfile && !normalizedMembers.some(m => m.id === actorUid)) {
+    normalizedMembers.push({
+      id: actorUid,
+      name: (actorProfile.name?.trim() || actorProfile.username || 'Usuário').slice(0, 60),
+      avatar: safeAvatarForCloud(actorProfile.avatar),
+      role: actorUid === ownerId ? 'owner' : 'editor',
+      joinedAt: Date.now(),
+    });
+  } else if (actorUid && actorProfile) {
+    const idx = normalizedMembers.findIndex(m => m.id === actorUid);
+    if (idx !== -1) {
+      normalizedMembers[idx] = {
+        ...normalizedMembers[idx],
+        name: (actorProfile.name?.trim() || actorProfile.username || normalizedMembers[idx].name).slice(0, 60),
+        avatar: safeAvatarForCloud(actorProfile.avatar),
+      };
+    }
+  }
+
+  return stripUndefined({
+    ...list,
+    ownerId,
+    isShared: true,
+    inviteCode,
+    name: (list.name || 'Lista').slice(0, 100),
+    memberIds,
+    members: normalizedMembers.slice(0, 20),
+    recentActivity: appendActivity(list, activityEntry),
+    items: list.items.slice(0, 400),
+    updatedAt: list.updatedAt || Date.now(),
   });
 }
 
@@ -58,29 +151,163 @@ export async function pushProfileToCloud(uid: string, profile: UserProfile): Pro
   }
 }
 
-export async function pushListToCloud(uid: string, list: ShoppingList): Promise<void> {
+export async function pushListToCloud(
+  uid: string,
+  list: ShoppingList,
+  actorProfile?: UserProfile,
+  activityEntry?: ActivityLogItem | null
+): Promise<void> {
+  if (list.isShared) {
+    const path = `sharedLists/${list.id}`;
+    try {
+      const payload = buildSharedListPayload(list, uid, actorProfile, activityEntry);
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'sharedLists', list.id), payload);
+      // Ensure short invite code lookup exists for QR/link joining
+      if (payload.ownerId === uid) {
+        batch.set(doc(db, 'invites', payload.inviteCode), {
+          listId: payload.id,
+          ownerId: uid,
+          listName: payload.name,
+          inviteCode: payload.inviteCode,
+          createdAt: payload.createdAt || Date.now(),
+        });
+      }
+      // Clean up private copy if the list was just promoted from private -> shared
+      batch.delete(doc(db, 'users', uid, 'lists', list.id));
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+    return;
+  }
+
   const path = `users/${uid}/lists/${list.id}`;
   try {
     const safeList = stripUndefined({
       ...list,
       ownerId: uid,
+      isShared: false,
       name: (list.name || 'Lista').slice(0, 100),
       items: list.items.slice(0, 400),
+      recentActivity: appendActivity(list, activityEntry),
       updatedAt: list.updatedAt || Date.now(),
     });
-    await setDoc(doc(db, 'users', uid, 'lists', list.id), safeList);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', uid, 'lists', list.id), safeList);
+    // Clean up shared copy + invite if user turned sharing OFF
+    batch.delete(doc(db, 'sharedLists', list.id));
+    if (list.inviteCode) {
+      batch.delete(doc(db, 'invites', normalizeInviteCode(list.inviteCode)));
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function deleteListFromCloud(uid: string, listId: string): Promise<void> {
-  const path = `users/${uid}/lists/${listId}`;
+export async function deleteListFromCloud(uid: string, list: Pick<ShoppingList, 'id' | 'isShared' | 'inviteCode' | 'ownerId'>): Promise<void> {
+  const path = list.isShared ? `sharedLists/${list.id}` : `users/${uid}/lists/${list.id}`;
   try {
-    await deleteDoc(doc(db, 'users', uid, 'lists', listId));
+    if (list.isShared) {
+      if (list.ownerId === uid || !list.ownerId || list.ownerId === 'usr_me') {
+        const batch = writeBatch(db);
+        batch.delete(doc(db, 'sharedLists', list.id));
+        if (list.inviteCode) {
+          batch.delete(doc(db, 'invites', normalizeInviteCode(list.inviteCode)));
+        }
+        await batch.commit();
+      }
+      // Also clean up any stray private doc
+      await deleteDoc(doc(db, 'users', uid, 'lists', list.id)).catch(() => {});
+    } else {
+      await deleteDoc(doc(db, 'users', uid, 'lists', list.id));
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export async function joinSharedListByCode(
+  rawCode: string,
+  uid: string,
+  userProfile: UserProfile
+): Promise<ShoppingList> {
+  const code = normalizeInviteCode(rawCode);
+  if (!code || code.length < 4) {
+    throw new Error('Digite um código de convite válido (ex: MP-7892).');
+  }
+
+  const inviteSnap = await getDoc(doc(db, 'invites', code));
+  if (!inviteSnap.exists()) {
+    throw new Error(`Não encontramos nenhuma lista compartilhada com o código "${code}".`);
+  }
+
+  const { listId } = inviteSnap.data() as { listId: string };
+  if (!listId) {
+    throw new Error('Convite inválido ou expirado.');
+  }
+
+  const listRef = doc(db, 'sharedLists', listId);
+  const memberName = (userProfile.name?.trim() || userProfile.username || 'Novo Membro').slice(0, 60);
+  const memberAvatar = safeAvatarForCloud(userProfile.avatar);
+
+  const joinedList = await runTransaction(db, async transaction => {
+    const snap = await transaction.get(listRef);
+    if (!snap.exists()) {
+      throw new Error('Essa lista compartilhada não existe mais.');
+    }
+
+    const current = snap.data() as ShoppingList;
+    const currentMemberIds = Array.isArray(current.memberIds) ? current.memberIds : [current.ownerId];
+    const currentMembers = Array.isArray(current.members) ? current.members : [];
+
+    if (currentMemberIds.includes(uid)) {
+      return current;
+    }
+
+    if (currentMemberIds.length >= 20) {
+      throw new Error('Esta lista atingiu o limite máximo de participantes.');
+    }
+
+    const joinActivity = createActivityEntry(
+      listId,
+      userProfile,
+      'join_list',
+      `Entrou na lista "${current.name}"`
+    );
+
+    const nextMemberIds = [...currentMemberIds, uid];
+    const nextMembers: ListMember[] = [
+      ...currentMembers.filter(m => m.id !== uid),
+      {
+        id: uid,
+        name: memberName,
+        avatar: memberAvatar,
+        role: 'editor',
+        joinedAt: Date.now(),
+      },
+    ];
+    const nextActivity = appendActivity(current, joinActivity);
+    const updatedAt = Date.now();
+
+    transaction.update(listRef, {
+      memberIds: nextMemberIds,
+      members: nextMembers,
+      recentActivity: nextActivity,
+      updatedAt,
+    });
+
+    return {
+      ...current,
+      memberIds: nextMemberIds,
+      members: nextMembers,
+      recentActivity: nextActivity,
+      updatedAt,
+    };
+  });
+
+  return joinedList;
 }
 
 export async function pushHistoryToCloud(uid: string, record: ShoppingHistoryRecord): Promise<void> {
@@ -144,19 +371,126 @@ export function mergeCatalogWithCloudPrefs(
   return [...customItems, ...baseItems];
 }
 
+export interface RealtimeSubscriptionHandlers {
+  onProfile: (profile: UserProfile | null, hasPendingWrites: boolean) => void;
+  onPrivateLists: (lists: ShoppingList[], hasPendingWrites: boolean) => void;
+  onSharedLists: (lists: ShoppingList[], hasPendingWrites: boolean) => void;
+  onHistory: (history: ShoppingHistoryRecord[], hasPendingWrites: boolean) => void;
+  onCatalogPrefs: (
+    prefs: CloudUserSnapshot['catalogPrefs'],
+    hasPendingWrites: boolean
+  ) => void;
+  onError: (err: unknown) => void;
+}
+
+/**
+ * Subscribes to all user collections in real time with Firestore offline cache.
+ * Changes made offline are written to IndexedDB and automatically synced on reconnect.
+ */
+export function subscribeToUserRealtimeData(
+  uid: string,
+  handlers: RealtimeSubscriptionHandlers
+): Unsubscribe {
+  const unsubs: Unsubscribe[] = [];
+
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'users', uid),
+      { includeMetadataChanges: true },
+      snap => {
+        handlers.onProfile(
+          snap.exists() ? (snap.data() as UserProfile) : null,
+          snap.metadata.hasPendingWrites
+        );
+      },
+      err => handlers.onError(err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'users', uid, 'lists'), limit(MAX_LISTS_PULL)),
+      { includeMetadataChanges: true },
+      snap => {
+        const listData = snap.docs
+          .map(d => d.data() as ShoppingList)
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        handlers.onPrivateLists(listData, snap.metadata.hasPendingWrites);
+      },
+      err => handlers.onError(err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'sharedLists'),
+        where('memberIds', 'array-contains', uid),
+        limit(MAX_LISTS_PULL)
+      ),
+      { includeMetadataChanges: true },
+      snap => {
+        const sharedData = snap.docs
+          .map(d => d.data() as ShoppingList)
+          .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        handlers.onSharedLists(sharedData, snap.metadata.hasPendingWrites);
+      },
+      err => handlers.onError(err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'users', uid, 'history'), limit(MAX_HISTORY_PULL)),
+      { includeMetadataChanges: true },
+      snap => {
+        const historyData = snap.docs
+          .map(d => d.data() as ShoppingHistoryRecord)
+          .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
+        handlers.onHistory(historyData, snap.metadata.hasPendingWrites);
+      },
+      err => handlers.onError(err)
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'users', uid, 'meta', 'catalogPrefs'),
+      { includeMetadataChanges: true },
+      snap => {
+        handlers.onCatalogPrefs(
+          snap.exists()
+            ? (snap.data() as { favoriteIds: string[]; customItems: CatalogItem[] })
+            : null,
+          snap.metadata.hasPendingWrites
+        );
+      },
+      err => handlers.onError(err)
+    )
+  );
+
+  return () => {
+    unsubs.forEach(u => u());
+  };
+}
+
 export async function pullAllUserData(uid: string): Promise<CloudUserSnapshot> {
   try {
-    const [profileSnap, listsSnap, historySnap, prefsSnap] = await Promise.all([
+    const [profileSnap, privateListsSnap, sharedListsSnap, historySnap, prefsSnap] = await Promise.all([
       getDoc(doc(db, 'users', uid)),
       getDocs(query(collection(db, 'users', uid, 'lists'), limit(MAX_LISTS_PULL))),
+      getDocs(query(collection(db, 'sharedLists'), where('memberIds', 'array-contains', uid), limit(MAX_LISTS_PULL))),
       getDocs(query(collection(db, 'users', uid, 'history'), limit(MAX_HISTORY_PULL))),
       getDoc(doc(db, 'users', uid, 'meta', 'catalogPrefs')),
     ]);
 
     const profile = profileSnap.exists() ? (profileSnap.data() as UserProfile) : null;
-    const lists = listsSnap.docs
-      .map(d => d.data() as ShoppingList)
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    const privateLists = privateListsSnap.docs.map(d => d.data() as ShoppingList);
+    const sharedLists = sharedListsSnap.docs.map(d => d.data() as ShoppingList);
+    const mergedMap = new Map<string, ShoppingList>();
+    [...privateLists, ...sharedLists].forEach(l => mergedMap.set(l.id, l));
+    const lists = Array.from(mergedMap.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
     const history = historySnap.docs
       .map(d => d.data() as ShoppingHistoryRecord)
       .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
@@ -172,6 +506,7 @@ export async function pullAllUserData(uid: string): Promise<CloudUserSnapshot> {
 
 export async function migrateLocalDataToCloudIfEmpty(
   uid: string,
+  userProfile: UserProfile,
   localLists: ShoppingList[],
   localHistory: ShoppingHistoryRecord[],
   localCatalog: CatalogItem[]
@@ -183,16 +518,28 @@ export async function migrateLocalDataToCloudIfEmpty(
 
   const batch = writeBatch(db);
   for (const list of localLists.slice(0, 50)) {
-    batch.set(
-      doc(db, 'users', uid, 'lists', list.id),
-      stripUndefined({
-        ...list,
+    if (list.isShared) {
+      const payload = buildSharedListPayload(list, uid, userProfile);
+      batch.set(doc(db, 'sharedLists', payload.id), payload);
+      batch.set(doc(db, 'invites', payload.inviteCode), {
+        listId: payload.id,
         ownerId: uid,
-        name: (list.name || 'Lista').slice(0, 100),
-        items: list.items.slice(0, 400),
-        updatedAt: list.updatedAt || Date.now(),
-      })
-    );
+        listName: payload.name,
+        inviteCode: payload.inviteCode,
+        createdAt: payload.createdAt || Date.now(),
+      });
+    } else {
+      batch.set(
+        doc(db, 'users', uid, 'lists', list.id),
+        stripUndefined({
+          ...list,
+          ownerId: uid,
+          name: (list.name || 'Lista').slice(0, 100),
+          items: list.items.slice(0, 400),
+          updatedAt: list.updatedAt || Date.now(),
+        })
+      );
+    }
   }
   for (const rec of localHistory.slice(0, 50)) {
     batch.set(
@@ -222,13 +569,21 @@ export async function migrateLocalDataToCloudIfEmpty(
 
 export async function clearCloudUserData(uid: string): Promise<void> {
   try {
-    const [listsSnap, historySnap] = await Promise.all([
+    const [listsSnap, sharedSnap, historySnap] = await Promise.all([
       getDocs(query(collection(db, 'users', uid, 'lists'), limit(MAX_LISTS_PULL))),
+      getDocs(query(collection(db, 'sharedLists'), where('ownerId', '==', uid), limit(MAX_LISTS_PULL))),
       getDocs(query(collection(db, 'users', uid, 'history'), limit(MAX_HISTORY_PULL))),
     ]);
 
     const batch = writeBatch(db);
     listsSnap.docs.forEach(d => batch.delete(d.ref));
+    sharedSnap.docs.forEach(d => {
+      const data = d.data() as ShoppingList;
+      batch.delete(d.ref);
+      if (data.inviteCode) {
+        batch.delete(doc(db, 'invites', normalizeInviteCode(data.inviteCode)));
+      }
+    });
     historySnap.docs.forEach(d => batch.delete(d.ref));
     batch.set(doc(db, 'users', uid, 'meta', 'catalogPrefs'), {
       favoriteIds: [],

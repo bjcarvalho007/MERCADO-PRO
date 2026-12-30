@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User as FirebaseUser } from 'firebase/auth';
-import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem } from './types';
+import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem } from './types';
 import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST } from './services/storage';
 import { soundService } from './services/audio';
 import { testFirestoreConnection } from './services/firebase';
@@ -17,9 +17,16 @@ import {
   mergeCatalogWithCloudPrefs,
   migrateLocalDataToCloudIfEmpty,
   clearCloudUserData,
+  subscribeToUserRealtimeData,
+  joinSharedListByCode,
+  createActivityEntry,
+  normalizeInviteCode,
+  appendActivity,
+  safeAvatarForCloud,
 } from './services/cloudSync';
 import { Navigation, NavTab } from './components/Navigation';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { UserAvatar } from './components/UserAvatar';
 import { DashboardView } from './components/DashboardView';
 import { ListsView } from './components/ListsView';
 import { ListDetailView } from './components/ListDetailView';
@@ -127,6 +134,80 @@ export default function App() {
   const suppressCatalogPushRef = useRef(false);
   const catalogPushTimerRef = useRef<number | null>(null);
   const handledUidRef = useRef<string | null>(null);
+  const userRef = useRef<UserProfile>(user);
+  const privateListsRef = useRef<ShoppingList[]>([]);
+  const sharedListsRef = useRef<ShoppingList[]>([]);
+  const pendingFlagsRef = useRef({
+    profile: false,
+    private: false,
+    shared: false,
+    history: false,
+    catalog: false,
+  });
+  const seenActivityIdsRef = useRef<Set<string>>(new Set());
+  const hasLoadedSharedOnceRef = useRef(false);
+  const pendingInviteCodeRef = useRef<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const recomputeSyncState = useCallback(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncState('offline');
+      return;
+    }
+    const anyPending = Object.values(pendingFlagsRef.current).some(Boolean);
+    setSyncState(anyPending ? 'syncing' : 'synced');
+  }, []);
+
+  const mergeAndApplyLists = useCallback(() => {
+    const mergedMap = new Map<string, ShoppingList>();
+    privateListsRef.current.forEach(l => mergedMap.set(l.id, l));
+    sharedListsRef.current.forEach(l => mergedMap.set(l.id, l));
+    const merged = Array.from(mergedMap.values()).sort(
+      (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+    );
+    setLists(merged);
+    storageService.saveLists(merged);
+  }, []);
+
+  // Live Family Notification Toast
+  const [familyToast, setFamilyToast] = useState<{
+    userName: string;
+    avatar: string;
+    message: string;
+  } | null>(null);
+
+  const triggerFamilyToast = useCallback((userName: string, avatar: string, message: string) => {
+    soundService.playAddSound();
+    setFamilyToast({ userName, avatar, message });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setFamilyToast(null);
+    }, 4500);
+  }, []);
+
+  // Track browser online/offline transitions in real time
+  useEffect(() => {
+    const handleOnline = () => {
+      recomputeSyncState();
+    };
+    const handleOffline = () => {
+      setSyncState('offline');
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncState('offline');
+    }
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, [recomputeSyncState]);
 
   // Run non-blocking Firestore connection check once on startup
   useEffect(() => {
@@ -137,22 +218,28 @@ export default function App() {
     });
   }, []);
 
-  const runCloudTask = useCallback(async (task: () => Promise<void>) => {
+  /**
+   * Fires Firestore writes even while offline so IndexedDB queues them
+   * and Firestore automatically uploads everything when back online.
+   */
+  const runCloudTask = useCallback((task: () => Promise<void>) => {
     if (!firebaseUser) return;
+    const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    setSyncState(isOffline ? 'offline' : 'syncing');
+    task()
+      .then(() => {
+        recomputeSyncState();
+      })
+      .catch(() => {
+        setSyncState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+      });
+  }, [firebaseUser, recomputeSyncState]);
+
+  const hydrateFromCloud = useCallback(async (uid: string, allowMigrateIfEmpty = false, profileOverride?: UserProfile) => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setSyncState('offline');
       return;
     }
-    setSyncState('syncing');
-    try {
-      await task();
-      setSyncState('synced');
-    } catch {
-      setSyncState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
-    }
-  }, [firebaseUser]);
-
-  const hydrateFromCloud = useCallback(async (uid: string, allowMigrateIfEmpty = false) => {
     setSyncState('syncing');
     try {
       const localListsBefore = storageService.getLists();
@@ -161,14 +248,15 @@ export default function App() {
 
       const cloud = await pullAllUserData(uid);
 
-      if (cloud.profile) {
-        const mergedProfile: UserProfile = {
-          ...DEFAULT_USER,
-          ...cloud.profile,
-          id: uid,
-        };
-        setUser(mergedProfile);
-        storageService.saveUserProfile(mergedProfile);
+      const effectiveProfile: UserProfile = profileOverride
+        ? { ...DEFAULT_USER, ...profileOverride, id: uid }
+        : cloud.profile
+        ? { ...DEFAULT_USER, ...cloud.profile, id: uid }
+        : { ...DEFAULT_USER, ...userRef.current, id: uid };
+
+      if (cloud.profile && !profileOverride) {
+        setUser(effectiveProfile);
+        storageService.saveUserProfile(effectiveProfile);
       }
 
       const cloudIsEmpty =
@@ -178,9 +266,23 @@ export default function App() {
           (cloud.catalogPrefs.favoriteIds.length === 0 &&
             cloud.catalogPrefs.customItems.length === 0));
 
-      if (allowMigrateIfEmpty && cloudIsEmpty && (localListsBefore.length > 0 || localHistoryBefore.length > 0 || localCatalogBefore.some(c => c.isFavorite))) {
-        await migrateLocalDataToCloudIfEmpty(uid, localListsBefore, localHistoryBefore, localCatalogBefore);
+      if (
+        allowMigrateIfEmpty &&
+        cloudIsEmpty &&
+        (localListsBefore.length > 0 ||
+          localHistoryBefore.length > 0 ||
+          localCatalogBefore.some(c => c.isFavorite))
+      ) {
+        await migrateLocalDataToCloudIfEmpty(
+          uid,
+          effectiveProfile,
+          localListsBefore,
+          localHistoryBefore,
+          localCatalogBefore
+        );
       } else {
+        privateListsRef.current = cloud.lists.filter(l => !l.isShared);
+        sharedListsRef.current = cloud.lists.filter(l => l.isShared);
         setLists(cloud.lists);
         storageService.saveLists(cloud.lists);
         setHistory(cloud.history);
@@ -192,26 +294,120 @@ export default function App() {
         }, 100);
       }
 
-      setSyncState('synced');
+      recomputeSyncState();
     } catch {
       setSyncState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
     }
-  }, []);
+  }, [recomputeSyncState]);
 
   // Listen to Firebase Auth state changes
   useEffect(() => {
     const unsubscribe = subscribeAuthState(fbUser => {
       setFirebaseUser(fbUser);
       setAuthReady(true);
-      if (fbUser && handledUidRef.current !== fbUser.uid) {
-        handledUidRef.current = fbUser.uid;
-        hydrateFromCloud(fbUser.uid, false);
-      } else if (!fbUser) {
+      if (!fbUser) {
         handledUidRef.current = null;
+        privateListsRef.current = [];
+        sharedListsRef.current = [];
+        seenActivityIdsRef.current.clear();
+        hasLoadedSharedOnceRef.current = false;
       }
     });
     return unsubscribe;
-  }, [hydrateFromCloud]);
+  }, []);
+
+  // Real-time Firestore subscriptions (works online & offline via persistentLocalCache)
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
+    handledUidRef.current = uid;
+    hasLoadedSharedOnceRef.current = false;
+    seenActivityIdsRef.current.clear();
+
+    const unsubscribe = subscribeToUserRealtimeData(uid, {
+      onProfile: (profile, hasPendingWrites) => {
+        pendingFlagsRef.current.profile = hasPendingWrites;
+        if (profile) {
+          const mergedProfile: UserProfile = {
+            ...DEFAULT_USER,
+            ...profile,
+            id: uid,
+          };
+          setUser(mergedProfile);
+          storageService.saveUserProfile(mergedProfile);
+        }
+        recomputeSyncState();
+      },
+      onPrivateLists: (privateData, hasPendingWrites) => {
+        pendingFlagsRef.current.private = hasPendingWrites;
+        privateListsRef.current = privateData;
+        mergeAndApplyLists();
+        recomputeSyncState();
+      },
+      onSharedLists: (sharedData, hasPendingWrites) => {
+        pendingFlagsRef.current.shared = hasPendingWrites;
+
+        if (!hasLoadedSharedOnceRef.current) {
+          sharedData.forEach(list => {
+            (list.recentActivity || []).forEach(act => {
+              if (act?.id) seenActivityIdsRef.current.add(act.id);
+            });
+          });
+          hasLoadedSharedOnceRef.current = true;
+        } else {
+          const myNames = new Set(
+            [userRef.current.name?.trim(), userRef.current.username?.trim()]
+              .filter(Boolean)
+              .map(s => (s as string).toLowerCase())
+          );
+
+          const newlySeen: ActivityLogItem[] = [];
+          sharedData.forEach(list => {
+            (list.recentActivity || []).forEach(act => {
+              if (!act?.id || seenActivityIdsRef.current.has(act.id)) return;
+              seenActivityIdsRef.current.add(act.id);
+              const isRecent = Date.now() - (act.timestamp || 0) < 120000;
+              const isFromMe = myNames.has((act.userName || '').trim().toLowerCase());
+              if (isRecent && !isFromMe) {
+                newlySeen.push(act);
+              }
+            });
+          });
+
+          if (newlySeen.length > 0) {
+            const latest = newlySeen.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))[0];
+            triggerFamilyToast(latest.userName, latest.userAvatar, latest.details);
+          }
+        }
+
+        sharedListsRef.current = sharedData;
+        mergeAndApplyLists();
+        recomputeSyncState();
+      },
+      onHistory: (historyData, hasPendingWrites) => {
+        pendingFlagsRef.current.history = hasPendingWrites;
+        setHistory(historyData);
+        storageService.saveHistory(historyData);
+        recomputeSyncState();
+      },
+      onCatalogPrefs: (prefs, hasPendingWrites) => {
+        pendingFlagsRef.current.catalog = hasPendingWrites;
+        suppressCatalogPushRef.current = true;
+        storageService.saveCustomCatalog(mergeCatalogWithCloudPrefs(prefs));
+        window.setTimeout(() => {
+          suppressCatalogPushRef.current = false;
+        }, 120);
+        recomputeSyncState();
+      },
+      onError: () => {
+        setSyncState(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+      },
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [firebaseUser, mergeAndApplyLists, recomputeSyncState, triggerFamilyToast]);
 
   // Debounced cloud sync for catalog favorites & custom items
   useEffect(() => {
@@ -222,12 +418,73 @@ export default function App() {
       catalogPushTimerRef.current = window.setTimeout(() => {
         const snapshot = storageService.getCustomCatalog();
         runCloudTask(() => pushCatalogPrefsToCloud(firebaseUser.uid, snapshot));
-      }, 800);
+      }, 600);
     });
     return () => {
       unsub();
       if (catalogPushTimerRef.current) window.clearTimeout(catalogPushTimerRef.current);
     };
+  }, [firebaseUser, runCloudTask]);
+
+  const handleJoinSharedList = useCallback(async (rawCode: string) => {
+    const code = normalizeInviteCode(rawCode);
+    if (!code || code.length < 4) {
+      throw new Error('Digite um código válido (ex: MP-7892).');
+    }
+
+    if (!firebaseUser) {
+      pendingInviteCodeRef.current = code;
+      setIsAuthModalOpen(true);
+      triggerFamilyToast(
+        'MercadoPro',
+        'avatar_cart',
+        `Entre ou crie seu usuário para acessar a lista ${code}.`
+      );
+      return;
+    }
+
+    const joined = await joinSharedListByCode(code, firebaseUser.uid, userRef.current);
+    (joined.recentActivity || []).forEach(a => {
+      if (a?.id) seenActivityIdsRef.current.add(a.id);
+    });
+    sharedListsRef.current = [
+      joined,
+      ...sharedListsRef.current.filter(l => l.id !== joined.id),
+    ];
+    mergeAndApplyLists();
+    navigateToTab('lists', joined.id);
+    soundService.playSuccessSound();
+    triggerFamilyToast(
+      userRef.current.name || 'Você',
+      userRef.current.avatar || 'avatar_cart',
+      `Entrou na lista "${joined.name}" ao vivo!`
+    );
+  }, [firebaseUser, mergeAndApplyLists, triggerFamilyToast]);
+
+  // Propagate profile name/avatar edits to active shared lists so partners see updates right away
+  const syncProfileToSharedLists = useCallback((updatedProfile: UserProfile) => {
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
+    const cleanName = (updatedProfile.name?.trim() || updatedProfile.username || 'Usuário').slice(0, 60);
+    const cleanAvatar = safeAvatarForCloud(updatedProfile.avatar);
+
+    sharedListsRef.current.forEach(list => {
+      if (!list.isShared) return;
+      const memberIdx = (list.members || []).findIndex(m => m.id === uid);
+      if (memberIdx === -1) return;
+      const currentMember = list.members[memberIdx];
+      if (currentMember.name === cleanName && currentMember.avatar === cleanAvatar) return;
+
+      const updatedMembers = list.members.map(m =>
+        m.id === uid ? { ...m, name: cleanName, avatar: cleanAvatar } : m
+      );
+      const nextList: ShoppingList = {
+        ...list,
+        members: updatedMembers,
+        updatedAt: Date.now(),
+      };
+      runCloudTask(() => pushListToCloud(uid, nextList, updatedProfile));
+    });
   }, [firebaseUser, runCloudTask]);
 
   const handleAuthenticated = async (
@@ -238,15 +495,37 @@ export default function App() {
     handledUidRef.current = fbUser.uid;
     setFirebaseUser(fbUser);
     setUser(profile);
+    userRef.current = profile;
     storageService.saveUserProfile(profile);
     setIsAuthModalOpen(false);
     setHasDismissedAuth(true);
     soundService.playSuccessSound();
 
     if (isNewAccount) {
-      await hydrateFromCloud(fbUser.uid, true);
-    } else {
-      await hydrateFromCloud(fbUser.uid, false);
+      await hydrateFromCloud(fbUser.uid, true, profile);
+    }
+
+    // If user opened an #invite=CODE link before logging in, join automatically now!
+    if (pendingInviteCodeRef.current) {
+      const code = pendingInviteCodeRef.current;
+      pendingInviteCodeRef.current = null;
+      try {
+        const joined = await joinSharedListByCode(code, fbUser.uid, profile);
+        (joined.recentActivity || []).forEach(a => {
+          if (a?.id) seenActivityIdsRef.current.add(a.id);
+        });
+        sharedListsRef.current = [
+          joined,
+          ...sharedListsRef.current.filter(l => l.id !== joined.id),
+        ];
+        mergeAndApplyLists();
+        setActiveTab('lists');
+        setSelectedListId(joined.id);
+        triggerFamilyToast(profile.name || 'Você', profile.avatar || 'avatar_cart', `Entrou na lista "${joined.name}"!`);
+        return;
+      } catch (err: any) {
+        triggerFamilyToast('Convite', 'avatar_cart', err?.message || 'Não foi possível entrar na lista.');
+      }
     }
 
     try {
@@ -302,12 +581,7 @@ export default function App() {
     }
   };
 
-  // Live Family Notification Toast
-  const [familyToast, setFamilyToast] = useState<{
-    userName: string;
-    avatar: string;
-    message: string;
-  } | null>(null);
+  // (familyToast state moved above real-time listener)
 
   // Initialize and apply theme on mount and user change
   useEffect(() => {
@@ -339,31 +613,34 @@ export default function App() {
     applyTheme(nextTheme);
   };
 
+  // Handle invite code in URL hash (e.g. #invite=MP-7892) from QR Code or link
   useEffect(() => {
-
-    // Check for invite code in URL hash (e.g. #invite=MP-7892)
-    if (typeof window !== 'undefined' && window.location.hash) {
-      const hash = window.location.hash;
-      const match = hash.match(/invite=([A-Za-z0-9-]+)/);
+    const readInviteHash = () => {
+      if (typeof window === 'undefined' || !window.location.hash) return;
+      const match = window.location.hash.match(/invite=([A-Za-z0-9-]+)/);
       if (match && match[1]) {
-        const inviteCode = match[1];
-        const found = lists.find(l => l.inviteCode.toUpperCase() === inviteCode.toUpperCase());
-        if (found) {
-          setSelectedListId(found.id);
-          setActiveTab('lists');
-          triggerFamilyToast('Bruno Ramos', 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150', `Entrou na lista compartilhada "${found.name}"`);
-        }
+        const code = normalizeInviteCode(match[1]);
+        pendingInviteCodeRef.current = code;
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
-    }
+    };
+    readInviteHash();
+    window.addEventListener('hashchange', readInviteHash);
+    return () => window.removeEventListener('hashchange', readInviteHash);
   }, []);
 
-  const triggerFamilyToast = (userName: string, avatar: string, message: string) => {
-    soundService.playAddSound();
-    setFamilyToast({ userName, avatar, message });
-    setTimeout(() => {
-      setFamilyToast(null);
-    }, 4000);
-  };
+  useEffect(() => {
+    if (!authReady || !pendingInviteCodeRef.current) return;
+    if (!firebaseUser) {
+      setIsAuthModalOpen(true);
+      return;
+    }
+    const code = pendingInviteCodeRef.current;
+    pendingInviteCodeRef.current = null;
+    handleJoinSharedList(code).catch((err: any) => {
+      triggerFamilyToast('Convite', 'avatar_cart', err?.message || 'Não foi possível entrar na lista.');
+    });
+  }, [authReady, firebaseUser, handleJoinSharedList, triggerFamilyToast]);
 
   // Find currently selected list
   const currentList = selectedListId ? lists.find(l => l.id === selectedListId) : null;
@@ -381,10 +658,28 @@ export default function App() {
 
   // LIST OPERATIONS
   const handleCreateList = (listData: Partial<ShoppingList>) => {
-    const created = storageService.createList(listData);
+    const ownerUid = firebaseUser?.uid || user.id;
+    const created = storageService.createList({
+      ...listData,
+      ownerId: ownerUid,
+      memberIds: [ownerUid],
+      members: [
+        {
+          id: ownerUid,
+          name: user.name?.trim() || user.username || 'Você',
+          avatar: safeAvatarForCloud(user.avatar),
+          role: 'owner',
+          joinedAt: Date.now(),
+        },
+      ],
+    });
     setLists(storageService.getLists());
     if (firebaseUser) {
-      runCloudTask(() => pushListToCloud(firebaseUser.uid, created));
+      const entry = created.isShared
+        ? createActivityEntry(created.id, user, 'join_list', `Criou a lista compartilhada "${created.name}"`)
+        : null;
+      if (entry) seenActivityIdsRef.current.add(entry.id);
+      runCloudTask(() => pushListToCloud(firebaseUser.uid, created, user, entry));
     }
     navigateToTab('lists', created.id);
     soundService.playSuccessSound();
@@ -396,7 +691,20 @@ export default function App() {
     setLists(all);
     const updatedList = all.find(l => l.id === listId);
     if (firebaseUser && updatedList) {
-      runCloudTask(() => pushListToCloud(firebaseUser.uid, updatedList));
+      const entry = updatedList.isShared
+        ? createActivityEntry(
+            listId,
+            user,
+            'update_budget',
+            updates.isShared === true
+              ? `Ativou o compartilhamento ao vivo da lista`
+              : updates.budget !== undefined
+              ? `Atualizou o orçamento para R$ ${(updates.budget || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
+              : `Atualizou os detalhes da lista`
+          )
+        : null;
+      if (entry) seenActivityIdsRef.current.add(entry.id);
+      runCloudTask(() => pushListToCloud(firebaseUser.uid, updatedList, user, entry));
     }
     if (updates.isShared === false) {
       setIsShareModalOpen(false);
@@ -426,10 +734,18 @@ export default function App() {
   const handleConfirmDeleteList = () => {
     if (!listToDelete) return;
     const deletedId = listToDelete.id;
+    const targetList = lists.find(l => l.id === deletedId);
     storageService.deleteList(deletedId);
     setLists(storageService.getLists());
-    if (firebaseUser) {
-      runCloudTask(() => deleteListFromCloud(firebaseUser.uid, deletedId));
+    if (firebaseUser && targetList) {
+      runCloudTask(() =>
+        deleteListFromCloud(firebaseUser.uid, {
+          id: targetList.id,
+          isShared: targetList.isShared,
+          inviteCode: targetList.inviteCode,
+          ownerId: targetList.ownerId,
+        })
+      );
     }
     if (selectedListId === deletedId) {
       setSelectedListId(null);
@@ -458,11 +774,24 @@ export default function App() {
     }
   };
 
-  const syncListById = (listId: string) => {
-    if (!firebaseUser) return;
+  const syncListById = (
+    listId: string,
+    activityAction?: ActivityLogItem['action'],
+    activityDetails?: string
+  ) => {
     const fresh = storageService.getListById(listId);
-    if (fresh) {
-      runCloudTask(() => pushListToCloud(firebaseUser.uid, fresh));
+    if (!fresh) return;
+    let entry: ActivityLogItem | null = null;
+    if (fresh.isShared && activityAction && activityDetails) {
+      entry = createActivityEntry(listId, userRef.current, activityAction, activityDetails);
+      seenActivityIdsRef.current.add(entry.id);
+      const nextActivity = appendActivity(fresh, entry);
+      storageService.updateList(listId, { recentActivity: nextActivity });
+      setLists(storageService.getLists());
+    }
+    if (firebaseUser) {
+      const latest = storageService.getListById(listId) || fresh;
+      runCloudTask(() => pushListToCloud(firebaseUser.uid, latest, userRef.current, entry));
     }
   };
 
@@ -471,25 +800,39 @@ export default function App() {
     let listId = targetListForQuickAdd?.id;
     if (!listId) {
       // Auto-create initial list if user adds item directly
-      const newList = storageService.createList({ name: 'Minhas Compras' });
+      const newList = storageService.createList({ name: 'Minhas Compras', ownerId: firebaseUser?.uid || user.id });
       listId = newList.id;
       setSelectedListId(listId);
     }
     storageService.addItemToList(listId, itemData);
     setLists(storageService.getLists());
-    syncListById(listId);
+    syncListById(listId, 'add_item', `Adicionou ${itemData.quantity}x ${itemData.name}`);
   };
 
   const handleUpdateItemQuantity = (listId: string, itemId: string, newQty: number) => {
+    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
     storageService.updateItem(listId, itemId, { quantity: newQty });
     setLists(storageService.getLists());
-    syncListById(listId);
+    syncListById(
+      listId,
+      'edit_item',
+      item ? `Alterou "${item.name}" para ${newQty} ${item.unit}` : 'Alterou quantidade de um item'
+    );
   };
 
   const handleUpdateItemPrice = (listId: string, itemId: string, newPrice: number | undefined) => {
+    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
     storageService.updateItem(listId, itemId, { unitPrice: newPrice });
     setLists(storageService.getLists());
-    syncListById(listId);
+    const priceLabel =
+      newPrice !== undefined && newPrice > 0
+        ? `R$ ${newPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
+        : 'R$ 0,00';
+    syncListById(
+      listId,
+      'edit_item',
+      item ? `Definiu valor de "${item.name}": ${priceLabel}` : 'Atualizou preço de um item'
+    );
   };
 
   const handleToggleBought = (listId: string, itemId: string) => {
@@ -501,27 +844,33 @@ export default function App() {
     const willBeBought = !item.isBought;
     storageService.updateItem(listId, itemId, {
       isBought: willBeBought,
-      boughtBy: willBeBought ? { name: user.name, avatar: user.avatar } : undefined,
+      boughtBy: willBeBought ? { name: user.name, avatar: safeAvatarForCloud(user.avatar) } : undefined,
     });
     setLists(storageService.getLists());
-    syncListById(listId);
+    syncListById(
+      listId,
+      willBeBought ? 'buy_item' : 'unbuy_item',
+      willBeBought ? `Marcou "${item.name}" no carrinho` : `Desmarcou "${item.name}"`
+    );
   };
 
   const handleDeleteItem = (listId: string, itemId: string) => {
+    const item = lists.find(l => l.id === listId)?.items.find(i => i.id === itemId);
     storageService.removeItem(listId, itemId);
     setLists(storageService.getLists());
-    syncListById(listId);
+    syncListById(listId, 'remove_item', item ? `Removeu "${item.name}" da lista` : 'Removeu um item');
   };
 
   const handleIncreaseExistingItemQuantity = (listId: string, itemId: string, additionalQty: number) => {
     const list = lists.find(l => l.id === listId);
     const item = list?.items.find(i => i.id === itemId);
     if (item) {
+      const nextQty = Math.round((item.quantity + additionalQty) * 10) / 10;
       storageService.updateItem(listId, itemId, {
-        quantity: Math.round((item.quantity + additionalQty) * 10) / 10,
+        quantity: nextQty,
       });
       setLists(storageService.getLists());
-      syncListById(listId);
+      syncListById(listId, 'edit_item', `Alterou "${item.name}" para ${nextQty} ${item.unit}`);
     }
   };
 
@@ -536,12 +885,12 @@ export default function App() {
       isBought: false,
       addedBy: {
         name: user.name,
-        avatar: user.avatar,
+        avatar: safeAvatarForCloud(user.avatar),
         isCurrentUser: true,
       },
     });
     setLists(storageService.getLists());
-    syncListById(listId);
+    syncListById(listId, 'add_item', `Adicionou ${qty}x ${catalogItem.name}`);
   };
 
   const handleBatchAddFavorites = (listId: string, favorites: CatalogItem[]) => {
@@ -555,13 +904,13 @@ export default function App() {
         isBought: false,
         addedBy: {
           name: user.name,
-          avatar: user.avatar,
+          avatar: safeAvatarForCloud(user.avatar),
           isCurrentUser: true,
         },
       });
     });
     setLists(storageService.getLists());
-    syncListById(listId);
+    syncListById(listId, 'add_item', `Adicionou ${favorites.length} itens favoritos à lista`);
   };
 
   // SUPERMARKET IN-STORE MODE
@@ -650,49 +999,7 @@ export default function App() {
     }
   };
 
-  // SIMULATE FAMILY COLLABORATION ACTIONS (Section 12 requirement)
-  const handleSimulatePartnerAction = (actionType: 'add_item' | 'buy_item' | 'change_qty') => {
-    if (!targetListForQuickAdd) return;
-
-    const partnerName = 'Bruno Ramos';
-    const partnerAvatar = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80';
-
-    if (actionType === 'add_item') {
-      const item = storageService.addItemToList(targetListForQuickAdd.id, {
-        name: 'Leite condensado',
-        category: 'frios_laticinios',
-        quantity: 2,
-        unit: 'cx',
-        unitPrice: 5.90,
-        isBought: false,
-        addedBy: {
-          name: partnerName,
-          avatar: partnerAvatar,
-        },
-      });
-      setLists(storageService.getLists());
-      triggerFamilyToast(partnerName, partnerAvatar, 'Adicionou 2x Leite condensado à lista');
-    } else if (actionType === 'buy_item') {
-      const pendingItem = targetListForQuickAdd.items.find(i => !i.isBought);
-      if (pendingItem) {
-        storageService.updateItem(targetListForQuickAdd.id, pendingItem.id, {
-          isBought: true,
-          boughtBy: { name: partnerName, avatar: partnerAvatar },
-        });
-        setLists(storageService.getLists());
-        triggerFamilyToast(partnerName, partnerAvatar, `Marcou "${pendingItem.name}" no carrinho`);
-      }
-    } else if (actionType === 'change_qty') {
-      const first = targetListForQuickAdd.items[0];
-      if (first) {
-        storageService.updateItem(targetListForQuickAdd.id, first.id, {
-          quantity: first.quantity + 1,
-        });
-        setLists(storageService.getLists());
-        triggerFamilyToast(partnerName, partnerAvatar, `Aumentou quantidade de "${first.name}"`);
-      }
-    }
-  };
+  // (Fake simulation handler removed in favor of real-time Firestore shared list collaboration)
 
   const handleResetAllData = () => {
     const preservedUsername = firebaseUser ? user.username : undefined;
@@ -743,7 +1050,7 @@ export default function App() {
           onAddItem={itemData => {
             storageService.addItemToList(freshList.id, itemData);
             setLists(storageService.getLists());
-            syncListById(freshList.id);
+            syncListById(freshList.id, 'add_item', `Adicionou ${itemData.quantity}x ${itemData.name}`);
           }}
           onDeleteItem={itemId => handleDeleteItem(freshList.id, itemId)}
           onOpenQuickAdd={() => setIsQuickAddOpen(true)}
@@ -762,7 +1069,7 @@ export default function App() {
           onAddItem={itemData => {
             storageService.addItemToList(freshList.id, itemData);
             setLists(storageService.getLists());
-            syncListById(freshList.id);
+            syncListById(freshList.id, 'add_item', `Adicionou ${itemData.quantity}x ${itemData.name}`);
           }}
           onUpdateExistingQuantity={(itemId, addQty) => {
             handleIncreaseExistingItemQuantity(freshList.id, itemId, addQty);
@@ -807,23 +1114,24 @@ export default function App() {
 
       {/* Real-Time Family Notification Toast */}
       {familyToast && (
-        <div className="fixed top-4 right-4 z-50 max-w-sm flex items-center gap-3 p-3.5 bg-white dark:bg-[#1D2521] border-2 border-[#16A36A] rounded-2xl shadow-xl shadow-[#16A36A]/20 animate-in fade-in slide-in-from-top-4 duration-300">
-          <img
-            src={familyToast.avatar}
-            alt={familyToast.userName}
-            className="w-9 h-9 rounded-full object-cover shrink-0 border border-[#16A36A]"
+        <div className="fixed top-4 right-4 z-[145] max-w-sm w-[calc(100%-2rem)] flex items-center gap-3 p-3.5 bg-white dark:bg-[#1D2521] border-2 border-[#16A36A] rounded-2xl shadow-xl shadow-[#16A36A]/20 animate-in fade-in slide-in-from-top-4 duration-300">
+          <UserAvatar
+            avatar={familyToast.avatar}
+            name={familyToast.userName}
+            size="sm"
+            animated={false}
           />
           <div className="flex-1 min-w-0">
-            <span className="text-[11px] font-bold text-[#16A36A] block leading-tight">
-              {familyToast.userName} (Sincronização em Tempo Real)
+            <span className="text-[11px] font-bold text-[#16A36A] block leading-tight truncate">
+              {familyToast.userName} • ao vivo
             </span>
-            <span className="text-xs font-semibold text-gray-800 dark:text-gray-200 block truncate">
+            <span className="text-xs font-semibold text-gray-800 dark:text-gray-200 block break-words leading-snug">
               {familyToast.message}
             </span>
           </div>
           <button
             onClick={() => setFamilyToast(null)}
-            className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+            className="p-1 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -915,6 +1223,7 @@ export default function App() {
                       onArchiveList={handleArchiveList}
                       onReopenList={handleReopenList}
                       onStartSupermarketMode={handleStartSupermarketMode}
+                      onJoinSharedList={handleJoinSharedList}
                     />
                   )}
                 </>
@@ -941,6 +1250,7 @@ export default function App() {
                   user={user}
                   onUpdateUser={updated => {
                     setUser(updated);
+                    userRef.current = updated;
                     storageService.saveUserProfile(updated);
                     if (firebaseUser) {
                       runCloudTask(async () => {
@@ -949,6 +1259,7 @@ export default function App() {
                           await syncClaimDisplayName(updated.username, updated.name);
                         }
                       });
+                      syncProfileToSharedLists(updated);
                     }
                   }}
                   onChangeFontSize={scale => {
@@ -1015,7 +1326,7 @@ export default function App() {
           isOpen={isShareModalOpen}
           onClose={() => setIsShareModalOpen(false)}
           list={currentList}
-          onSimulatePartnerAction={handleSimulatePartnerAction}
+          currentUserId={firebaseUser?.uid}
         />
       )}
 
@@ -1026,9 +1337,11 @@ export default function App() {
         user={user}
         onSave={updated => {
           setUser(updated);
+          userRef.current = updated;
           storageService.saveUserProfile(updated);
           if (firebaseUser) {
             runCloudTask(() => pushProfileToCloud(firebaseUser.uid, updated));
+            syncProfileToSharedLists(updated);
           }
         }}
       />

@@ -225,7 +225,15 @@ export const Navigation: React.FC<NavigationProps> = ({
               {syncState === 'synced' && <Wifi className="w-3.5 h-3.5 text-[#16A36A]" />}
               {syncState === 'syncing' && <RefreshCw className="w-3.5 h-3.5 text-amber-500 animate-spin" />}
               {syncState === 'offline' && <WifiOff className="w-3.5 h-3.5 text-gray-400" />}
-              <span className="capitalize">{syncState === 'synced' ? 'Sincronizado' : syncState}</span>
+              <span>
+                {syncState === 'synced'
+                  ? 'Tempo real ativo'
+                  : syncState === 'syncing'
+                  ? 'Sincronizando...'
+                  : syncState === 'offline'
+                  ? 'Offline (local)'
+                  : 'Erro de conexão'}
+              </span>
             </div>
             <span className="text-[10px]">v1.0</span>
           </div>

@@ -1,199 +1,476 @@
-import React, { useState } from 'react';
-import { ShoppingList } from '../types';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { QRCodeSVG } from 'qrcode.react';
+import { ShoppingList, ActivityLogItem } from '../types';
 import { storageService } from '../services/storage';
 import { soundService } from '../services/audio';
-import { 
-  Users, 
-  Copy, 
-  Check, 
-  Share2, 
-  Send, 
-  X, 
-  ShieldCheck, 
-  Sparkles,
-  Smartphone,
-  Bell
+import { UserAvatar } from './UserAvatar';
+import {
+  Users,
+  Copy,
+  Check,
+  Send,
+  X,
+  QrCode,
+  Download,
+  Activity,
+  Clock,
+  Share2,
+  UserPlus,
+  ShoppingCart,
+  PlusCircle,
+  Trash2,
+  Edit3,
 } from 'lucide-react';
 
 interface ShareListModalProps {
   isOpen: boolean;
   onClose: () => void;
   list: ShoppingList;
-  onSimulatePartnerAction: (actionType: 'add_item' | 'buy_item' | 'change_qty') => void;
+  currentUserId?: string;
+}
+
+function formatRelativeTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 10) return 'agora';
+  if (diffSec < 60) return `há ${diffSec}s`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `há ${diffMin} min`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `há ${diffHour}h`;
+  const diffDay = Math.floor(diffHour / 24);
+  return diffDay === 1 ? 'ontem' : `há ${diffDay}d`;
+}
+
+function getActivityBadge(action: ActivityLogItem['action']) {
+  switch (action) {
+    case 'join_list':
+      return { icon: UserPlus, color: 'text-emerald-600 bg-emerald-500/10' };
+    case 'add_item':
+      return { icon: PlusCircle, color: 'text-[#16A36A] bg-[#16A36A]/10' };
+    case 'buy_item':
+    case 'unbuy_item':
+      return { icon: ShoppingCart, color: 'text-blue-600 bg-blue-500/10' };
+    case 'remove_item':
+      return { icon: Trash2, color: 'text-[#E05252] bg-red-500/10' };
+    default:
+      return { icon: Edit3, color: 'text-amber-600 bg-amber-500/10' };
+  }
 }
 
 export const ShareListModal: React.FC<ShareListModalProps> = ({
   isOpen,
   onClose,
   list,
-  onSimulatePartnerAction,
+  currentUserId,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [copiedWhatsApp, setCopiedWhatsApp] = useState(false);
+  const [downloadedQr, setDownloadedQr] = useState(false);
+  const [activeSection, setActiveSection] = useState<'share' | 'activity'>('share');
+  const qrContainerRef = useRef<HTMLDivElement>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isOpen, onClose]);
+
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const appBaseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://mercadopro.app';
   const inviteUrl = `${appBaseUrl}/#invite=${list.inviteCode}`;
+  const recentActivity = Array.isArray(list.recentActivity)
+    ? [...list.recentActivity].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    : [];
 
   const handleCopyLink = () => {
-    navigator.clipboard.writeText(inviteUrl);
+    navigator.clipboard?.writeText(inviteUrl);
+    soundService.playAddSound();
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(list.inviteCode);
+    navigator.clipboard?.writeText(list.inviteCode);
+    soundService.playAddSound();
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const handleShareWhatsApp = () => {
-    const text = storageService.exportListToWhatsApp(list.id);
-    const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-    window.open(whatsappUrl, '_blank');
+  const handleDownloadQrPng = () => {
+    const svgEl = qrContainerRef.current?.querySelector('svg');
+    if (!svgEl) return;
+
+    const serializer = new XMLSerializer();
+    const svgStr = serializer.serializeToString(svgEl);
+    const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+
+    const img = new Image();
+    img.onload = () => {
+      const size = 640;
+      const padding = 48;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size + 96;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.drawImage(img, padding, padding, size - padding * 2, size - padding * 2);
+
+      ctx.fillStyle = '#111827';
+      ctx.font = 'bold 28px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(list.name.slice(0, 32), size / 2, size + 18);
+
+      ctx.fillStyle = '#16A36A';
+      ctx.font = 'bold 26px monospace';
+      ctx.fillText(`Código: ${list.inviteCode}`, size / 2, size + 58);
+
+      URL.revokeObjectURL(url);
+      const pngUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = pngUrl;
+      link.download = `MercadoPro-QR-${list.inviteCode}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      soundService.playSuccessSound();
+      setDownloadedQr(true);
+      setTimeout(() => setDownloadedQr(false), 2200);
+    };
+    img.src = url;
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="w-full max-w-lg bg-white dark:bg-[#1D2521] rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-800 overflow-hidden">
+  const handleShareWhatsApp = () => {
+    const formattedList = storageService.exportListToWhatsApp(list.id);
+    const text =
+      `📲 *Entre na nossa lista em tempo real no MercadoPro!*\n` +
+      `🔑 Código: *${list.inviteCode}*\n` +
+      `🔗 Link direto: ${inviteUrl}\n\n` +
+      formattedList;
+    const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+    const link = document.createElement('a');
+    link.href = whatsappUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleNativeShare = async () => {
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: `MercadoPro — ${list.name}`,
+          text: `Entre na lista "${list.name}" em tempo real! Código: ${list.inviteCode}`,
+          url: inviteUrl,
+        });
+      } catch {
+        // User canceled native share sheet
+      }
+    } else {
+      handleCopyLink();
+    }
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg max-h-[90vh] bg-white dark:bg-[#1D2521] rounded-3xl shadow-2xl border border-gray-100 dark:border-gray-800 flex flex-col overflow-hidden"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-gray-100 dark:border-gray-800/80">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#16A36A]/10 text-[#16A36A] flex items-center justify-center">
-              <Users className="w-4 h-4" />
+        <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-gray-100 dark:border-gray-800/80 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#16A36A]/15 text-[#16A36A] flex items-center justify-center shrink-0">
+              <Users className="w-4.5 h-4.5" />
             </div>
-            <div>
-              <h3 className="font-bold text-gray-900 dark:text-white text-base">
-                Modo Casal & Família
+            <div className="min-w-0">
+              <h3 className="font-bold text-gray-900 dark:text-white text-sm sm:text-base truncate">
+                Compartilhar ao Vivo
               </h3>
-              <p className="text-[11px] text-gray-400 dark:text-gray-500">
-                Compartilhe a lista em tempo real com seu parceiro(a)
+              <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                {list.name} • {list.members.length} {list.members.length === 1 ? 'participante' : 'participantes'}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
+            className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 shrink-0 cursor-pointer"
+            aria-label="Fechar"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-6 space-y-5">
-          {/* Invite Code Highlight Box */}
-          <div className="p-4 rounded-2xl bg-gradient-to-br from-[#16A36A]/10 via-[#21B77A]/10 to-transparent border border-[#16A36A]/20 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] font-bold text-[#16A36A] tracking-wider uppercase block">
-                Código de Acesso Rápido
-              </span>
-              <span className="text-2xl font-mono font-black text-gray-900 dark:text-white tracking-widest">
-                {list.inviteCode}
-              </span>
-            </div>
+        {/* Mode Switcher Tabs */}
+        <div className="px-5 pt-3 shrink-0">
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-gray-100 dark:bg-gray-800/80 rounded-2xl">
             <button
-              onClick={handleCopyCode}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-gray-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 shadow-xs border border-gray-200 dark:border-gray-700 transition"
+              type="button"
+              onClick={() => setActiveSection('share')}
+              className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                activeSection === 'share'
+                  ? 'bg-white dark:bg-[#1D2521] text-[#16A36A] shadow-xs'
+                  : 'text-gray-500 dark:text-gray-400'
+              }`}
             >
-              {copiedCode ? <Check className="w-3.5 h-3.5 text-[#16A36A]" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedCode ? 'Copiado!' : 'Copiar'}</span>
+              <QrCode className="w-3.5 h-3.5" />
+              <span>QR Code & Convite</span>
             </button>
-          </div>
-
-          {/* Share Link & WhatsApp */}
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300">
-              Link direto de sincronização:
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                readOnly
-                value={inviteUrl}
-                className="flex-1 px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-600 dark:text-gray-300 truncate"
-              />
-              <button
-                onClick={handleCopyLink}
-                className="px-3.5 py-2 rounded-xl bg-[#16A36A] text-white text-xs font-semibold hover:bg-[#128958] flex items-center gap-1.5 transition shrink-0"
-              >
-                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedLink ? 'Copiado' : 'Copiar'}</span>
-              </button>
-            </div>
-
             <button
-              onClick={handleShareWhatsApp}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#25D366] text-white font-semibold text-xs sm:text-sm hover:brightness-105 active:scale-95 shadow-xs transition"
+              type="button"
+              onClick={() => setActiveSection('activity')}
+              className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                activeSection === 'activity'
+                  ? 'bg-white dark:bg-[#1D2521] text-[#16A36A] shadow-xs'
+                  : 'text-gray-500 dark:text-gray-400'
+              }`}
             >
-              <Send className="w-4 h-4" />
-              <span>Enviar Lista Formatada no WhatsApp</span>
+              <Activity className="w-3.5 h-3.5" />
+              <span>Atividade ao Vivo</span>
+              {recentActivity.length > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-[#16A36A]/15 text-[#16A36A] font-black">
+                  {recentActivity.length}
+                </span>
+              )}
             </button>
-          </div>
-
-          {/* Participants in List */}
-          <div>
-            <span className="text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-wider block mb-2">
-              Participantes Ativos ({list.members.length})
-            </span>
-            <div className="space-y-2">
-              {list.members.map(member => (
-                <div
-                  key={member.id}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <img
-                      src={member.avatar}
-                      alt={member.name}
-                      className="w-8 h-8 rounded-full object-cover border border-[#16A36A]/30"
-                    />
-                    <div>
-                      <span className="font-semibold text-xs sm:text-sm text-gray-800 dark:text-gray-200 block">
-                        {member.name}
-                      </span>
-                      <span className="text-[10px] text-gray-400">
-                        {member.role === 'owner' ? 'Criador da lista' : 'Pode editar e comprar'}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-semibold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full">
-                    Sincronizado
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Simulation Playground: Test Family Live Collaboration */}
-          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20">
-            <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-bold text-xs mb-1.5">
-              <Sparkles className="w-4 h-4" />
-              <span>Simulação de Teste em Família</span>
-            </div>
-            <p className="text-[11px] text-gray-600 dark:text-gray-300 mb-3">
-              Teste agora mesmo como o MercadoPro reage quando seu parceiro(a) faz alterações no outro celular:
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onSimulatePartnerAction('add_item')}
-                className="p-2 text-left bg-white dark:bg-gray-800 rounded-xl border border-amber-200 dark:border-amber-800 text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-amber-50/50 transition"
-              >
-                + Simular Bruno adicionando item
-              </button>
-              <button
-                type="button"
-                onClick={() => onSimulatePartnerAction('buy_item')}
-                className="p-2 text-left bg-white dark:bg-gray-800 rounded-xl border border-amber-200 dark:border-amber-800 text-xs font-semibold text-gray-800 dark:text-gray-200 hover:bg-amber-50/50 transition"
-              >
-                ✓ Simular Bruno marcando item
-              </button>
-            </div>
           </div>
         </div>
+
+        {/* Scrollable Body */}
+        <div className="p-5 space-y-5 overflow-y-auto flex-1">
+          {activeSection === 'share' ? (
+            <>
+              {/* QR Code Card */}
+              <div className="p-4 rounded-3xl bg-gradient-to-br from-[#16A36A]/10 via-[#21B77A]/5 to-transparent border border-[#16A36A]/25 flex flex-col sm:flex-row items-center gap-4">
+                <div
+                  ref={qrContainerRef}
+                  className="p-3 bg-white rounded-2xl shadow-md border border-gray-100 shrink-0"
+                >
+                  <QRCodeSVG
+                    value={inviteUrl}
+                    size={136}
+                    level="M"
+                    fgColor="#111827"
+                    bgColor="#FFFFFF"
+                    includeMargin={false}
+                  />
+                </div>
+
+                <div className="flex-1 text-center sm:text-left space-y-2.5 min-w-0 w-full">
+                  <div>
+                    <span className="text-[10px] font-bold text-[#16A36A] uppercase tracking-wider block">
+                      Aponte a câmera do celular
+                    </span>
+                    <p className="text-xs text-gray-600 dark:text-gray-300 leading-snug mt-0.5">
+                      Quem ler o QR Code entra automaticamente na lista e vê tudo em tempo real.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                    <div className="px-3 py-1.5 rounded-xl bg-white dark:bg-gray-800 border border-[#16A36A]/30">
+                      <span className="text-[9px] text-gray-400 uppercase font-bold block leading-none">
+                        Código
+                      </span>
+                      <span className="text-base sm:text-lg font-mono font-black text-gray-900 dark:text-white tracking-wider">
+                        {list.inviteCode}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyCode}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-gray-800 hover:bg-gray-50 border border-gray-200 dark:border-gray-700 text-xs font-bold text-gray-700 dark:text-gray-200 transition active:scale-95 cursor-pointer"
+                    >
+                      {copiedCode ? <Check className="w-3.5 h-3.5 text-[#16A36A]" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedCode ? 'Copiado!' : 'Copiar'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDownloadQrPng}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs font-bold transition active:scale-95 cursor-pointer"
+                    >
+                      {downloadedQr ? <Check className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                      <span>{downloadedQr ? 'Salvo!' : 'Baixar QR'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Direct Link & Quick Share Buttons */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+                  Link direto para entrar:
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={inviteUrl}
+                    className="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-600 dark:text-gray-300 truncate"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyLink}
+                    className="px-3.5 py-2 rounded-xl bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-xs font-bold hover:opacity-90 flex items-center gap-1.5 transition shrink-0 cursor-pointer"
+                  >
+                    {copiedLink ? <Check className="w-3.5 h-3.5 text-[#16A36A]" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedLink ? 'Copiado' : 'Copiar'}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleShareWhatsApp}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#25D366] text-white font-bold text-xs hover:brightness-105 active:scale-95 shadow-xs transition cursor-pointer"
+                  >
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span>Enviar no WhatsApp</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleNativeShare}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#16A36A]/10 text-[#16A36A] border border-[#16A36A]/30 font-bold text-xs hover:bg-[#16A36A]/20 active:scale-95 transition cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 shrink-0" />
+                    <span>Compartilhar Convite</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Active Participants */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
+                    Participantes Ativos ({list.members.length})
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#16A36A]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#16A36A] animate-pulse" />
+                    Tempo real
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {list.members.map(member => {
+                    const isMe = currentUserId && member.id === currentUserId;
+                    return (
+                      <div
+                        key={member.id}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar
+                            avatar={member.avatar}
+                            name={member.name}
+                            size="sm"
+                            animated={false}
+                          />
+                          <div className="min-w-0">
+                            <span className="font-bold text-xs sm:text-sm text-gray-800 dark:text-gray-200 block truncate">
+                              {member.name} {isMe ? '(Você)' : ''}
+                            </span>
+                            <span className="text-[10px] text-gray-400 block">
+                              {member.role === 'owner' ? 'Criador da lista' : 'Editor em tempo real'}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full shrink-0">
+                          Ao vivo
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            /* Live Activity Feed */
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-wider">
+                  Histórico ao Vivo da Lista
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#16A36A]">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#16A36A] animate-pulse" />
+                  Atualizando sozinho
+                </span>
+              </div>
+
+              {recentActivity.length === 0 ? (
+                <div className="text-center py-10 px-4 rounded-2xl border border-dashed border-gray-200 dark:border-gray-800">
+                  <Activity className="w-8 h-8 text-gray-300 dark:text-gray-600 mx-auto mb-2" />
+                  <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                    Nenhuma atividade registrada ainda.
+                  </p>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Quando alguém entrar pelo QR Code ou mexer nos itens, tudo aparece aqui na hora!
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {recentActivity.map(entry => {
+                    const badge = getActivityBadge(entry.action);
+                    const Icon = badge.icon;
+                    return (
+                      <div
+                        key={entry.id}
+                        className="flex items-start gap-2.5 p-3 rounded-2xl bg-gray-50 dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800"
+                      >
+                        <UserAvatar
+                          avatar={entry.userAvatar}
+                          name={entry.userName}
+                          size="sm"
+                          animated={false}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-xs text-gray-900 dark:text-white truncate">
+                              {entry.userName}
+                            </span>
+                            <span className="text-[10px] text-gray-400 flex items-center gap-1 shrink-0">
+                              <Clock className="w-2.5 h-2.5" />
+                              {formatRelativeTime(entry.timestamp)}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5 leading-snug break-words">
+                            {entry.details}
+                          </p>
+                        </div>
+                        <div className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${badge.color}`}>
+                          <Icon className="w-3.5 h-3.5" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

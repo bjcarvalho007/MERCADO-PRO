@@ -14,7 +14,11 @@ import {
   ShoppingCart,
   MoreVertical,
   Filter,
-  Sparkles
+  Sparkles,
+  UserPlus,
+  Loader2,
+  X,
+  AlertCircle
 } from 'lucide-react';
 
 interface ListsViewProps {
@@ -26,6 +30,7 @@ interface ListsViewProps {
   onArchiveList: (listId: string) => void;
   onReopenList: (listId: string) => void;
   onStartSupermarketMode: (list: ShoppingList) => void;
+  onJoinSharedList?: (code: string) => Promise<void>;
 }
 
 export const ListsView: React.FC<ListsViewProps> = ({
@@ -37,10 +42,36 @@ export const ListsView: React.FC<ListsViewProps> = ({
   onArchiveList,
   onReopenList,
   onStartSupermarketMode,
+  onJoinSharedList,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterTab, setFilterTab] = useState<'all' | 'active' | 'completed' | 'archived' | 'shared'>('all');
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
+  const [isJoinOpen, setIsJoinOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [isJoining, setIsJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onJoinSharedList) return;
+    const cleaned = joinCode.trim().toUpperCase();
+    if (cleaned.length < 4) {
+      setJoinError('Digite o código completo (ex: MP-7892).');
+      return;
+    }
+    setJoinError(null);
+    setIsJoining(true);
+    try {
+      await onJoinSharedList(cleaned);
+      setJoinCode('');
+      setIsJoinOpen(false);
+    } catch (err: any) {
+      setJoinError(err?.message || 'Não foi possível entrar nesta lista.');
+    } finally {
+      setIsJoining(false);
+    }
+  };
 
   // Filtered lists
   const filteredLists = lists.filter(l => {
@@ -75,14 +106,81 @@ export const ListsView: React.FC<ListsViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={onCreateList}
-          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#16A36A] to-[#21B77A] text-white text-xs sm:text-sm font-bold shadow-sm shadow-[#16A36A]/20 hover:brightness-105 active:scale-95 transition"
-        >
-          <Plus className="w-4 h-4 stroke-[3]" />
-          <span>Criar Nova Lista</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onJoinSharedList && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsJoinOpen(prev => !prev);
+                setJoinError(null);
+              }}
+              className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#1D2521] border border-[#16A36A]/40 text-[#16A36A] text-xs sm:text-sm font-bold hover:bg-[#16A36A]/10 active:scale-95 transition cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 shrink-0" />
+              <span>Entrar com Código</span>
+            </button>
+          )}
+
+          <button
+            onClick={onCreateList}
+            className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#16A36A] to-[#21B77A] text-white text-xs sm:text-sm font-bold shadow-sm shadow-[#16A36A]/20 hover:brightness-105 active:scale-95 transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[3]" />
+            <span>Criar Nova Lista</span>
+          </button>
+        </div>
       </div>
+
+      {/* Inline Join Shared List Panel */}
+      {isJoinOpen && onJoinSharedList && (
+        <form
+          onSubmit={handleJoinSubmit}
+          className="p-4 rounded-2xl bg-[#16A36A]/10 border border-[#16A36A]/30 space-y-2.5 animate-in fade-in slide-in-from-top-2 duration-200"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-[#16A36A] flex items-center gap-1.5">
+              <Users className="w-4 h-4" />
+              Entrar em lista compartilhada em tempo real
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsJoinOpen(false)}
+              className="p-1 text-gray-500 hover:text-gray-800 dark:hover:text-white rounded-lg cursor-pointer"
+              aria-label="Fechar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={joinCode}
+              onChange={e => {
+                setJoinCode(e.target.value.toUpperCase());
+                setJoinError(null);
+              }}
+              placeholder="Cole o código (ex: MP-7892)"
+              maxLength={16}
+              autoFocus
+              className="flex-1 px-3.5 py-2.5 bg-white dark:bg-[#1D2521] border border-[#16A36A]/30 rounded-xl text-sm font-mono font-bold tracking-wider uppercase text-gray-900 dark:text-white placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-gray-400 focus:outline-hidden focus:border-[#16A36A]"
+            />
+            <button
+              type="submit"
+              disabled={isJoining}
+              className="px-5 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-60 cursor-pointer shrink-0"
+            >
+              {isJoining ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+              <span>{isJoining ? 'Entrando...' : 'Entrar'}</span>
+            </button>
+          </div>
+          {joinError && (
+            <p className="text-xs font-semibold text-[#E05252] flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{joinError}</span>
+            </p>
+          )}
+        </form>
+      )}
 
       {/* Search & Filter Tabs */}
       <div className="space-y-3">

@@ -9,6 +9,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { UserAvatar } from './UserAvatar';
 import { ConfirmModal } from './ConfirmModal';
 import { PRESET_AVATARS } from '../data/avatars';
+import { compressProfileImage, formatBytes } from '../utils/imageCompress';
 import { 
   User, 
   Sun, 
@@ -33,7 +34,10 @@ import {
   Cloud,
   LogOut,
   LogIn,
-  RefreshCw
+  RefreshCw,
+  Eye,
+  X,
+  Loader2
 } from 'lucide-react';
 import { SyncState } from '../types';
 
@@ -80,6 +84,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isJustSaved, setIsJustSaved] = useState(false);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
+  const [photoSizeInfo, setPhotoSizeInfo] = useState<string | null>(null);
+  const [isPhotoPreviewOpen, setIsPhotoPreviewOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
   const savedTimerRef = useRef<number | null>(null);
@@ -111,22 +118,50 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setTimeout(() => setErrorMessage(null), 3000);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const isCustomPhoto = Boolean(
+    avatar && (avatar.startsWith('http') || avatar.startsWith('data:image'))
+  );
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      showError('A foto deve ter menos de 3MB.');
+    if (file.size > 15 * 1024 * 1024) {
+      showError('Escolha uma imagem de até 15MB.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = event => {
-      const result = event.target?.result as string;
-      if (result) {
-        setAvatar(result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setIsCompressingPhoto(true);
+    try {
+      const result = await compressProfileImage(file, {
+        maxDimension: 320,
+        maxBytes: 85 * 1024,
+        initialQuality: 0.86,
+      });
+      setAvatar(result.dataUrl);
+      setPhotoSizeInfo(
+        `Otimizada: ${formatBytes(result.compressedBytes)} (antes ${formatBytes(result.originalBytes)})`
+      );
+      if (soundEnabled) soundService.playAddSound();
+    } catch (err: any) {
+      showError(err?.message || 'Não foi possível processar esta foto.');
+    } finally {
+      setIsCompressingPhoto(false);
+    }
   };
+
+  useEffect(() => {
+    if (!isPhotoPreviewOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsPhotoPreviewOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isPhotoPreviewOpen]);
 
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -300,11 +335,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     }`}
                   >
                     {syncState === 'synced'
-                      ? 'Salvo na nuvem'
+                      ? 'Tempo real ativo'
                       : syncState === 'syncing'
-                      ? 'Sincronizando...'
+                      ? 'Sincronizando ao vivo...'
                       : syncState === 'offline'
-                      ? 'Offline (cache local)'
+                      ? 'Offline — sobe ao conectar'
                       : 'Erro de conexão'}
                   </span>
                 </div>
@@ -369,14 +404,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <div className="bg-white dark:bg-[#1D2521] border border-gray-100 dark:border-gray-800 rounded-3xl p-6 shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-5 border-b border-gray-100 dark:border-gray-800">
           <div className="relative group self-center sm:self-auto">
-            <UserAvatar avatar={avatar} name={name} size="xl" />
+            <button
+              type="button"
+              onClick={() => isCustomPhoto && setIsPhotoPreviewOpen(true)}
+              className={`block rounded-2xl focus:outline-hidden ${isCustomPhoto ? 'cursor-zoom-in' : 'cursor-default'}`}
+              title={isCustomPhoto ? 'Toque para ver a foto ampliada' : 'Seu avatar'}
+            >
+              <UserAvatar avatar={avatar} name={name} size="xl" />
+            </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="absolute -bottom-1 -right-1 p-1.5 rounded-full bg-[#16A36A] text-white shadow-md hover:bg-[#128958] transition"
+              disabled={isCompressingPhoto}
+              className="absolute -bottom-1 -right-1 p-1.5 rounded-full bg-[#16A36A] text-white shadow-md hover:bg-[#128958] transition cursor-pointer disabled:opacity-60"
               title="Trocar foto ou avatar"
             >
-              <Camera className="w-3.5 h-3.5" />
+              {isCompressingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
             </button>
           </div>
           <div className="text-center sm:text-left flex-1 min-w-0">
@@ -386,9 +429,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <p className="text-xs text-gray-400">
               {email || 'Sem e-mail cadastrado (opcional)'}
             </p>
-            <span className="inline-block mt-1 text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full">
-              Modo Local-First & Offline Ativo
-            </span>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mt-1.5">
+              {isCustomPhoto && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsPhotoPreviewOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#16A36A] bg-[#16A36A]/10 hover:bg-[#16A36A]/20 px-2.5 py-0.5 rounded-full transition cursor-pointer"
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Ver foto</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAvatar('avatar_cart');
+                      setPhotoSizeInfo(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#E05252] bg-red-500/10 hover:bg-red-500/20 px-2.5 py-0.5 rounded-full transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Remover foto</span>
+                  </button>
+                </>
+              )}
+              <span className="inline-block text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full">
+                {photoSizeInfo || 'Offline & Tempo Real Ativo'}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -454,8 +522,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => setAvatar(preset.id)}
-                    className={`p-2 rounded-2xl flex flex-col items-center justify-center transition border ${
+                    onClick={() => {
+                      setAvatar(preset.id);
+                      setPhotoSizeInfo(null);
+                    }}
+                    className={`p-2 rounded-2xl flex flex-col items-center justify-center transition border cursor-pointer ${
                       isSelected
                         ? 'border-[#16A36A] bg-[#16A36A]/10 scale-105 shadow-xs'
                         : 'border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/40 hover:bg-gray-100 dark:hover:bg-gray-800'
@@ -753,6 +824,43 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         onConfirm={handleConfirmResetAll}
         onClose={() => setIsResetModalOpen(false)}
       />
+
+      {/* Full-View Profile Photo Preview Lightbox */}
+      {typeof document !== 'undefined' &&
+        isPhotoPreviewOpen &&
+        isCustomPhoto &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-150"
+            onClick={() => setIsPhotoPreviewOpen(false)}
+          >
+            <div
+              className="relative max-w-sm w-full flex flex-col items-center gap-3"
+              onClick={e => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setIsPhotoPreviewOpen(false)}
+                className="self-end p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition cursor-pointer"
+                aria-label="Fechar foto"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <img
+                src={avatar}
+                alt={name || 'Foto de perfil'}
+                className="w-72 h-72 sm:w-80 sm:h-80 rounded-3xl object-cover border-4 border-white/20 shadow-2xl bg-white"
+              />
+              <div className="text-center">
+                <p className="text-sm font-bold text-white">{name || 'Meu Perfil'}</p>
+                {photoSizeInfo && (
+                  <p className="text-xs text-emerald-300 mt-0.5">{photoSizeInfo}</p>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

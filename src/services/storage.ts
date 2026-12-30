@@ -342,11 +342,12 @@ class StorageService {
     // Generate clean invite code like MP-4892
     const randomCode = 'MP-' + Math.floor(1000 + Math.random() * 9000);
 
+    const effectiveOwnerId = listData.ownerId || user.id;
     const newList: ShoppingList = {
       id: 'list_' + now + '_' + Math.random().toString(36).substring(2, 6),
       name: listData.name?.trim() || 'Nova Lista',
-      ownerId: user.id,
-      ownerName: user.name,
+      ownerId: effectiveOwnerId,
+      ownerName: listData.ownerName || user.name,
       date: listData.date || new Date().toISOString().split('T')[0],
       budget: listData.budget || undefined,
       targetGoal: listData.targetGoal || undefined,
@@ -355,15 +356,20 @@ class StorageService {
       status: 'active',
       isShared: listData.isShared || false,
       inviteCode: randomCode,
-      members: [
-        {
-          id: user.id,
-          name: user.name,
-          avatar: user.avatar,
-          role: 'owner',
-          joinedAt: now,
-        }
-      ],
+      memberIds: listData.memberIds && listData.memberIds.length > 0 ? listData.memberIds : [effectiveOwnerId],
+      members:
+        listData.members && listData.members.length > 0
+          ? listData.members
+          : [
+              {
+                id: effectiveOwnerId,
+                name: user.name,
+                avatar: user.avatar,
+                role: 'owner',
+                joinedAt: now,
+              },
+            ],
+      recentActivity: listData.recentActivity || [],
       items: deduplicateListItems(listData.items || []).items,
       createdAt: now,
       updatedAt: now,

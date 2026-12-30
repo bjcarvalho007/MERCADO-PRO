@@ -21,6 +21,10 @@ service cloud.firestore {
       return name is string && name.size() >= 3 && name.size() <= 24 && name.matches('^[a-z0-9._-]+$');
     }
 
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
     function isValidUsernameClaim(username, data) {
       return data.keys().hasAll(['uid', 'username', 'displayName', 'createdAt'])
         && data.keys().hasOnly(['uid', 'username', 'displayName', 'createdAt'])
@@ -36,18 +40,32 @@ service cloud.firestore {
         && data.name is string && data.name.size() <= 60
         && (!('username' in data) || isValidUsername(data.username))
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
-        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 400000))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 140000))
         && data.theme in ['light', 'dark', 'system']
         && (!('fontSize' in data) || data.fontSize in ['small', 'normal', 'large', 'xlarge']);
     }
 
-    function isValidList(userId, listId, data) {
+    function isValidPrivateList(userId, listId, data) {
       return data.id == listId
         && data.ownerId == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.status in ['active', 'completed', 'archived']
         && data.isShared is bool
         && data.items is list && data.items.size() <= 400
+        && data.updatedAt is number;
+    }
+
+    function isValidSharedList(listId, data) {
+      return data.id == listId
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.status in ['active', 'completed', 'archived']
+        && data.isShared == true
+        && isValidInviteCode(data.inviteCode)
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 20
+        && data.members is list && data.members.size() >= 1 && data.members.size() <= 20
+        && data.items is list && data.items.size() <= 400
+        && (!('recentActivity' in data) || (data.recentActivity is list && data.recentActivity.size() <= 40))
         && data.updatedAt is number;
     }
 
@@ -66,8 +84,18 @@ service cloud.firestore {
         && data.updatedAt is number;
     }
 
+    function isValidInvite(code, data) {
+      return data.keys().hasAll(['listId', 'ownerId', 'listName', 'inviteCode', 'createdAt'])
+        && data.keys().hasOnly(['listId', 'ownerId', 'listName', 'inviteCode', 'createdAt'])
+        && isValidId(data.listId)
+        && data.ownerId == request.auth.uid
+        && data.inviteCode == code
+        && isValidInviteCode(data.inviteCode)
+        && data.listName is string && data.listName.size() >= 1 && data.listName.size() <= 100
+        && data.createdAt is number;
+    }
+
     // Reserva atômica de nomes de usuário únicos
-    // Permite consultar se UM nome específico já existe (get), mas bloqueia listar todos (list)
     match /usernames/{username} {
       allow get: if isValidUsername(username);
       allow list: if false;
@@ -81,6 +109,56 @@ service cloud.firestore {
         && request.resource.data.username == username
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName']);
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Códigos de convite para entrar via link, código ou QR Code
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidInviteCode(inviteCode)
+        && isValidInvite(inviteCode, request.resource.data);
+      allow update: if isSignedIn()
+        && resource.data.ownerId == request.auth.uid
+        && isValidInvite(inviteCode, request.resource.data);
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Listas compartilhadas em tempo real (Casal & Família)
+    match /sharedLists/{listId} {
+      // Só lista documentos em que o usuário é membro
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+
+      // Membros leem livremente; usuário autenticado pode ler ao entrar via convite
+      allow get: if isSignedIn() && isValidId(listId)
+        && (request.auth.uid in resource.data.memberIds || resource.data.isShared == true);
+
+      allow create: if isSignedIn()
+        && isValidId(listId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.auth.uid in request.resource.data.memberIds
+        && isValidSharedList(listId, request.resource.data);
+
+      allow update: if isSignedIn()
+        && isValidId(listId)
+        && isValidSharedList(listId, request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && (
+          // Membro existente atualizando itens, orçamento ou atividade
+          (request.auth.uid in resource.data.memberIds)
+          // OU novo usuário entrando pelo código/QR Code (só pode adicionar a si mesmo)
+          || (
+            resource.data.isShared == true
+            && request.auth.uid in request.resource.data.memberIds
+            && request.resource.data.memberIds.hasAll(resource.data.memberIds)
+            && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'members', 'recentActivity', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(listId)
+        && resource.data.ownerId == request.auth.uid;
     }
 
     // Perfil e dados privados de cada usuário
@@ -97,7 +175,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) && isValidId(listId);
         allow create, update: if isOwner(userId)
           && isValidId(listId)
-          && isValidList(userId, listId, request.resource.data);
+          && isValidPrivateList(userId, listId, request.resource.data);
         allow delete: if isOwner(userId) && isValidId(listId);
       }
 
@@ -120,7 +198,6 @@ service cloud.firestore {
       }
     }
 
-    // Bloqueia qualquer outra coleção por padrão
     match /{document=**} {
       allow read, write: if false;
     }

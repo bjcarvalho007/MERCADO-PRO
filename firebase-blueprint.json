@@ -5,32 +5,25 @@
       "description": "Atomic unique username reservation mapping a normalized username to a Firebase Auth UID.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID that owns this username."
-        },
-        "username": {
-          "type": "string",
-          "minLength": 3,
-          "maxLength": 24,
-          "pattern": "^[a-z0-9._-]+$",
-          "description": "Normalized unique lowercase username."
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40,
-          "description": "Display name chosen by the user."
-        },
-        "createdAt": {
-          "type": "number",
-          "description": "Unix epoch timestamp in milliseconds."
-        }
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9._-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "number" }
       },
       "required": ["uid", "username", "displayName", "createdAt"]
+    },
+    "InviteLookup": {
+      "title": "InviteLookup",
+      "description": "Maps a short uppercase invite code (also embedded in QR codes) to a sharedList document ID.",
+      "type": "object",
+      "properties": {
+        "listId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "listName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["listId", "ownerId", "listName", "inviteCode", "createdAt"]
     },
     "UserProfileDoc": {
       "title": "UserProfileDoc",
@@ -41,34 +34,27 @@
         "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9._-]+$" },
         "name": { "type": "string", "maxLength": 60 },
         "email": { "type": "string", "maxLength": 120 },
-        "avatar": { "type": "string", "maxLength": 400000 },
+        "avatar": { "type": "string", "maxLength": 140000 },
         "theme": { "type": "string", "enum": ["light", "dark", "system"] },
         "fontSize": { "type": "string", "enum": ["small", "normal", "large", "xlarge"] },
-        "defaultUnit": { "type": "string", "maxLength": 16 },
-        "notificationsEnabled": { "type": "boolean" },
-        "soundEnabled": { "type": "boolean" },
-        "budgetAlert50": { "type": "boolean" },
-        "budgetAlert75": { "type": "boolean" },
-        "budgetAlert90": { "type": "boolean" },
-        "budgetAlert100": { "type": "boolean" },
         "updatedAt": { "type": "number" }
       },
-      "required": ["id", "username", "name", "theme"]
+      "required": ["id", "name", "theme"]
     },
     "ShoppingListDoc": {
       "title": "ShoppingListDoc",
-      "description": "A user shopping list containing bounded item entries and budget goals.",
+      "description": "A private or real-time shared shopping list containing bounded items, members, and recent activity.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "ownerName": { "type": "string", "maxLength": 60 },
-        "date": { "type": "string", "maxLength": 32 },
         "status": { "type": "string", "enum": ["active", "completed", "archived"] },
         "isShared": { "type": "boolean" },
-        "updatedAt": { "type": "number" },
-        "createdAt": { "type": "number" }
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "memberIds": { "type": "array" },
+        "recentActivity": { "type": "array" },
+        "updatedAt": { "type": "number" }
       },
       "required": ["id", "name", "ownerId", "status", "isShared", "items", "updatedAt"]
     },
@@ -78,11 +64,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "listId": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "date": { "type": "string", "maxLength": 32 },
-        "totalEstimated": { "type": "number" },
-        "totalPaid": { "type": "number" },
         "completedAt": { "type": "number" }
       },
       "required": ["id", "name", "completedAt", "items"]
@@ -102,7 +84,15 @@
   "firestore": {
     "/usernames/{username}": {
       "schema": { "$ref": "#/entities/UsernameClaim" },
-      "description": "Unique username reservation index used to prevent duplicate usernames."
+      "description": "Unique username reservation index."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteLookup" },
+      "description": "Short invite code lookup for joining shared lists via QR code or link."
+    },
+    "/sharedLists/{listId}": {
+      "schema": { "$ref": "#/entities/ShoppingListDoc" },
+      "description": "Real-time collaborative shared shopping lists accessible only to members."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfileDoc" },
@@ -110,7 +100,7 @@
     },
     "/users/{userId}/lists/{listId}": {
       "schema": { "$ref": "#/entities/ShoppingListDoc" },
-      "description": "Shopping lists belonging to the authenticated user."
+      "description": "Private shopping lists belonging to the authenticated user."
     },
     "/users/{userId}/history/{historyId}": {
       "schema": { "$ref": "#/entities/HistoryRecordDoc" },
@@ -118,7 +108,7 @@
     },
     "/users/{userId}/meta/{docId}": {
       "schema": { "$ref": "#/entities/CatalogPrefsDoc" },
-      "description": "Compact catalog preferences (favorites and custom items) for the user."
+      "description": "Compact catalog preferences (favorites and custom items)."
     }
   }
 }

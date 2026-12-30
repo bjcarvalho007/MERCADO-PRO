@@ -71,7 +71,9 @@ export interface ShoppingList {
   status: 'active' | 'completed' | 'archived';
   isShared: boolean;
   inviteCode: string;
+  memberIds?: string[];
   members: ListMember[];
+  recentActivity?: ActivityLogItem[];
   items: ListItem[];
   finalAmountPaid?: number;
   completedAt?: number;
