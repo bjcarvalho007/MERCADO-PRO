@@ -163,8 +163,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Main Active List Spotlight */}
-      {mainActiveList ? (
+      {/* Active Lists Overview — Single Spotlight OR Clean Multi-List Grid */}
+      {activeLists.length === 1 ? (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
@@ -179,14 +179,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <button
               onClick={() => onSelectList(mainActiveList.id)}
-              className="text-xs font-semibold text-[#16A36A] hover:underline flex items-center gap-1"
+              className="text-xs font-semibold text-[#16A36A] hover:underline flex items-center gap-1 cursor-pointer"
             >
               <span>Ver detalhes</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Quick Continue Card */}
           <div className="bg-white dark:bg-[#1D2521] border-2 border-[#16A36A]/20 hover:border-[#16A36A]/40 rounded-3xl p-5 shadow-xs transition space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -202,7 +201,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectList(mainActiveList.id)}
-                  className="px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition active:scale-95"
+                  className="px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                 >
                   <ListChecks className="w-4 h-4 text-[#16A36A]" />
                   <span>1. Montar Lista</span>
@@ -210,7 +209,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onStartSupermarketMode(mainActiveList)}
-                  className="px-4 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs sm:text-sm font-bold shadow-sm shadow-[#16A36A]/30 flex items-center justify-center gap-2 transition active:scale-95"
+                  className="px-4 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs sm:text-sm font-bold shadow-sm shadow-[#16A36A]/30 flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                 >
                   <ShoppingCart className="w-4 h-4" />
                   <span>2. Ir às Compras (Supermercado)</span>
@@ -218,8 +217,131 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            {/* Financial tracking card */}
             <BudgetSummaryCard list={mainActiveList} compact={true} />
+          </div>
+        </div>
+      ) : activeLists.length > 1 ? (
+        <div className="space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-extrabold text-gray-900 dark:text-white flex items-center gap-2">
+              <span>Suas Listas em Andamento</span>
+              <span className="text-xs font-black px-2 py-0.5 rounded-full bg-[#16A36A]/15 text-[#16A36A]">
+                {activeLists.length}
+              </span>
+            </h3>
+
+            <button
+              type="button"
+              onClick={() => onNavigateToTab('lists')}
+              className="text-xs font-semibold text-[#16A36A] hover:underline flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <span>Ver todas</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            {activeLists.map(list => {
+              const totalItems = list.items.length;
+              const boughtItems = list.items.filter(i => i.isBought).length;
+              const progressPct =
+                totalItems > 0 ? Math.round((boughtItems / totalItems) * 100) : 0;
+              const estimated = list.items.reduce(
+                (sum, item) => sum + (item.unitPrice ? item.unitPrice * item.quantity : 0),
+                0
+              );
+              const budgetLimit = list.maxLimit || list.budget || 0;
+              const isOverBudget = budgetLimit > 0 && estimated > budgetLimit;
+
+              return (
+                <div
+                  key={list.id}
+                  className="bg-white dark:bg-[#1D2521] border-2 border-gray-100 dark:border-gray-800 hover:border-[#16A36A]/45 rounded-3xl p-4 sm:p-5 shadow-xs transition flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                          {list.isShared && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full">
+                              <Users className="w-3 h-3" />
+                              Compartilhada
+                            </span>
+                          )}
+                          {budgetLimit > 0 && (
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                isOverBudget
+                                  ? 'bg-red-500/15 text-[#E05252]'
+                                  : 'bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400'
+                              }`}
+                            >
+                              Limite: {formatCurrency(budgetLimit)}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white truncate">
+                          {list.name}
+                        </h4>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                          {boughtItems}/{totalItems} no carrinho • {totalItems - boughtItems} pendente(s)
+                        </p>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span className="text-[10px] font-bold text-gray-400 uppercase block">
+                          Previsto
+                        </span>
+                        <span
+                          className={`text-sm sm:text-base font-black ${
+                            isOverBudget ? 'text-[#E05252]' : 'text-[#16A36A]'
+                          }`}
+                        >
+                          {formatCurrency(estimated)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Clean progress bar */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-gray-400">
+                        <span>Progresso</span>
+                        <span className="text-gray-700 dark:text-gray-200 font-bold">
+                          {progressPct}%
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            progressPct === 100 ? 'bg-emerald-500' : 'bg-[#16A36A]'
+                          }`}
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onSelectList(list.id)}
+                      className="px-3 py-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-200 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                    >
+                      <ListChecks className="w-4 h-4 text-[#16A36A] shrink-0" />
+                      <span className="truncate">Abrir Lista</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStartSupermarketMode(list)}
+                      className="px-3 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs font-bold shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                    >
+                      <ShoppingCart className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Ir às Compras</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : (

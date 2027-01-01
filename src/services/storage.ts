@@ -8,6 +8,7 @@ import {
   SyncState 
 } from '../types';
 import { INITIAL_CATALOG } from '../data/catalog';
+import { getStoredThemePreference } from './theme';
 
 const STORAGE_KEYS = {
   USER_PROFILE: 'mercadopro_user_profile',
@@ -23,7 +24,7 @@ export const DEFAULT_USER: UserProfile = {
   name: '', // Inicia limpo sem nome pré-definido
   email: '',
   avatar: 'avatar_cart', // Ícone pré-criado animado por padrão
-  theme: 'system',
+  theme: 'light',
   fontSize: 'normal',
   defaultUnit: 'un',
   notificationsEnabled: true,
@@ -289,6 +290,14 @@ class StorageService {
         stored.email = '';
         stored.avatar = 'avatar_cart';
         this.setItem(STORAGE_KEYS.USER_PROFILE, stored);
+      }
+      const explicitTheme = getStoredThemePreference();
+      if (stored) {
+        if (explicitTheme) {
+          stored.theme = explicitTheme;
+        } else if (!stored.theme || stored.theme === 'system') {
+          stored.theme = 'light';
+        }
       }
       this.memoryCache.user = stored;
     }

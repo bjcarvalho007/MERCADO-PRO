@@ -73,7 +73,14 @@ import { FloatingInstallMascot } from './components/FloatingInstallMascot';
 import { DuplicateItemAlertModal, DuplicateItemPrompt } from './components/DuplicateItemAlertModal';
 import { Bell, Check, Users, Sparkles, X } from 'lucide-react';
 
-import { applyTheme, applyFontSize, ThemeMode, FontSizeScale } from './services/theme';
+import {
+  applyTheme,
+  applyFontSize,
+  getStoredThemePreference,
+  saveThemePreference,
+  ThemeMode,
+  FontSizeScale,
+} from './services/theme';
 
 const TAB_ORDER: Record<NavTab, number> = {
   dashboard: 0,
@@ -345,6 +352,15 @@ export default function App() {
         ? { ...DEFAULT_USER, ...cloud.profile, id: uid }
         : { ...DEFAULT_USER, ...userRef.current, id: uid };
 
+      const storedThemePref = getStoredThemePreference();
+      if (effectiveProfile.theme === 'system' && !storedThemePref) {
+        effectiveProfile.theme = 'light';
+      } else if (effectiveProfile.theme === 'light' || effectiveProfile.theme === 'dark') {
+        saveThemePreference(effectiveProfile.theme);
+      } else if (storedThemePref) {
+        effectiveProfile.theme = storedThemePref;
+      }
+
       if (cloud.profile && !profileOverride) {
         setUser(effectiveProfile);
         storageService.saveUserProfile(effectiveProfile);
@@ -520,6 +536,14 @@ export default function App() {
             id: uid,
             email: authEmail || cleanProfile.email || '',
           };
+          const storedThemePref = getStoredThemePreference();
+          if (mergedProfile.theme === 'system' && !storedThemePref) {
+            mergedProfile.theme = 'light';
+          } else if (mergedProfile.theme === 'light' || mergedProfile.theme === 'dark') {
+            saveThemePreference(mergedProfile.theme);
+          } else if (storedThemePref) {
+            mergedProfile.theme = storedThemePref;
+          }
           userRef.current = mergedProfile;
           setUser(mergedProfile);
           storageService.saveUserProfile(mergedProfile);
@@ -794,8 +818,11 @@ export default function App() {
     saveCustomCategories([]);
     suppressCatalogPushRef.current = false;
     suppressCategoriesPushRef.current = false;
-    userRef.current = { ...DEFAULT_USER };
-    setUser({ ...DEFAULT_USER });
+    const persistedTheme = getStoredThemePreference() || 'light';
+    const cleanGuestUser: UserProfile = { ...DEFAULT_USER, theme: persistedTheme };
+    userRef.current = cleanGuestUser;
+    setUser(cleanGuestUser);
+    applyTheme(persistedTheme);
     setLists([]);
     setHistory([]);
     setSelectedListId(null);
@@ -915,10 +942,17 @@ export default function App() {
   }, []);
 
   const handleToggleTheme = () => {
-    // Cycle light -> dark -> system -> light
-    const nextTheme: ThemeMode = user.theme === 'light' ? 'dark' : user.theme === 'dark' ? 'system' : 'light';
+    // Direct toggle between light and dark; persists until user changes it again
+    const isCurrentlyDark =
+      user.theme === 'dark' ||
+      (user.theme === 'system' &&
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const nextTheme: ThemeMode = isCurrentlyDark ? 'light' : 'dark';
     const updated = { ...user, theme: nextTheme };
+    saveThemePreference(nextTheme);
     setUser(updated);
+    userRef.current = updated;
     storageService.saveUserProfile(updated);
     if (firebaseUser) {
       runCloudTask(() => pushProfileToCloud(firebaseUser.uid, updated));
@@ -1589,7 +1623,8 @@ export default function App() {
     setSelectedListId(null);
     setIsSupermarketMode(false);
     setSupermarketList(null);
-    applyTheme(freshUser.theme as ThemeMode);
+    saveThemePreference('light');
+    applyTheme('light');
     applyFontSize((freshUser.fontSize || 'normal') as FontSizeScale);
     soundService.setEnabled(freshUser.soundEnabled);
     soundService.playSuccessSound();
@@ -1666,17 +1701,18 @@ export default function App() {
           onOpenFaq={() => setIsFaqOpen(true)}
         />
 
-        {/* QUICK ADD DRAWER IN SUPERMARKET MODE */}
+        {/* QUICK ADD FULL-SCREEN IN SUPERMARKET MODE */}
         <QuickAddDrawer
           isOpen={isQuickAddOpen}
           onClose={() => setIsQuickAddOpen(false)}
           listId={freshList.id}
+          availableLists={lists.filter(l => l.status === 'active')}
           existingItems={freshList.items}
-          onAddItem={itemData => {
-            handleAddItemToList(itemData, freshList.id);
+          onAddItem={(itemData, chosenListId) => {
+            handleAddItemToList(itemData, chosenListId || freshList.id);
           }}
-          onUpdateExistingQuantity={(itemId, addQty) => {
-            handleIncreaseExistingItemQuantity(freshList.id, itemId, addQty);
+          onUpdateExistingQuantity={(itemId, addQty, chosenListId) => {
+            handleIncreaseExistingItemQuantity(chosenListId || freshList.id, itemId, addQty);
           }}
           currentUser={{ name: user.name || 'Você', avatar: user.avatar || 'avatar_cart' }}
         />
@@ -1898,6 +1934,10 @@ export default function App() {
                 <SettingsView
                   user={user}
                   onUpdateUser={updated => {
+                    if (updated.theme) {
+                      saveThemePreference(updated.theme as ThemeMode);
+                      applyTheme(updated.theme as ThemeMode);
+                    }
                     setUser(updated);
                     userRef.current = updated;
                     storageService.saveUserProfile(updated);
@@ -1933,16 +1973,20 @@ export default function App() {
         </main>
       </div>
 
-      {/* QUICK ADD DRAWER MODAL */}
+      {/* QUICK ADD FULL-SCREEN */}
       <QuickAddDrawer
         isOpen={isQuickAddOpen}
         onClose={() => setIsQuickAddOpen(false)}
         listId={targetListForQuickAdd?.id || 'list_demo_01'}
+        availableLists={lists.filter(l => l.status === 'active')}
         existingItems={targetListForQuickAdd?.items || []}
-        onAddItem={handleAddItemToList}
-        onUpdateExistingQuantity={(itemId, addQty) => {
-          if (targetListForQuickAdd) {
-            handleIncreaseExistingItemQuantity(targetListForQuickAdd.id, itemId, addQty);
+        onAddItem={(itemData, chosenListId) => {
+          handleAddItemToList(itemData, chosenListId || targetListForQuickAdd?.id);
+        }}
+        onUpdateExistingQuantity={(itemId, addQty, chosenListId) => {
+          const targetId = chosenListId || targetListForQuickAdd?.id;
+          if (targetId) {
+            handleIncreaseExistingItemQuantity(targetId, itemId, addQty);
           }
         }}
         currentUser={{ name: user.name || 'Você', avatar: user.avatar || 'avatar_cart' }}

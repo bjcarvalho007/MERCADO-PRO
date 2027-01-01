@@ -38,7 +38,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   onQuickAdd,
   syncState,
   activeListCount,
-  currentTheme = 'system',
+  currentTheme = 'light',
   onToggleTheme,
   onOpenFaq,
   isAdmin = false,

@@ -25,7 +25,12 @@ import {
 import { FontSizeScale, SoundThemeId, UserProfile } from '../types';
 import { storageService } from '../services/storage';
 import { soundService, SOUND_THEMES } from '../services/audio';
-import { applyFontSize, FONT_SIZE_OPTIONS } from '../services/theme';
+import {
+  applyFontSize,
+  applyTheme,
+  saveThemePreference,
+  FONT_SIZE_OPTIONS,
+} from '../services/theme';
 import {
   getNotificationPermission,
   requestNotificationPermission,
@@ -111,16 +116,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const applyThemeClass = (selectedTheme: 'light' | 'dark' | 'system') => {
-    if (typeof document === 'undefined') return;
-    const root = document.documentElement;
-    if (selectedTheme === 'dark') {
-      root.classList.add('dark');
-    } else if (selectedTheme === 'light') {
-      root.classList.remove('dark');
-    } else {
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      root.classList.toggle('dark', prefersDark);
-    }
+    saveThemePreference(selectedTheme);
+    applyTheme(selectedTheme);
   };
 
   const commitPreferences = (patch: Partial<UserProfile>, feedback?: string) => {
@@ -261,9 +258,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </h3>
 
         <div className="space-y-2">
-          <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
-            Modo de Cores
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-xs font-bold text-gray-700 dark:text-gray-300">
+              Modo de Cores
+            </label>
+            <span className="text-[11px] text-gray-400 dark:text-gray-500">
+              Padrão: claro
+            </span>
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {[
               { id: 'light' as const, label: 'Claro', icon: Sun },
@@ -293,6 +295,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               );
             })}
           </div>
+          <p className="text-[11px] text-gray-500 dark:text-gray-400">
+            Sua escolha fica salva até você alterar novamente.
+          </p>
         </div>
 
         <div data-tour="font-size-selector" className="space-y-2.5 pt-2 border-t border-gray-100 dark:border-gray-800">

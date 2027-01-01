@@ -3,6 +3,37 @@ import { FontSizeScale } from '../types';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type { FontSizeScale };
 
+export const THEME_PREFERENCE_KEY = 'mercadopro_theme_preference';
+
+export function getStoredThemePreference(): ThemeMode | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = localStorage.getItem(THEME_PREFERENCE_KEY);
+    if (raw === 'light' || raw === 'dark' || raw === 'system') {
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveThemePreference(theme: ThemeMode): void {
+  try {
+    if (typeof window === 'undefined') return;
+    localStorage.setItem(THEME_PREFERENCE_KEY, theme);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function resolveEffectiveTheme(theme?: ThemeMode | null): ThemeMode {
+  if (theme === 'dark' || theme === 'light') return theme;
+  const stored = getStoredThemePreference();
+  if (stored) return stored;
+  return 'light';
+}
+
 export const FONT_SIZE_OPTIONS: Array<{
   id: FontSizeScale;
   label: string;
@@ -34,11 +65,10 @@ export function applyTheme(theme: ThemeMode): boolean {
 
   if (theme === 'dark') {
     isDark = true;
-  } else if (theme === 'light') {
-    isDark = false;
-  } else {
-    // System preference
+  } else if (theme === 'system') {
     isDark = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  } else {
+    isDark = false;
   }
 
   if (isDark) {
