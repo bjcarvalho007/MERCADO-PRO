@@ -42,7 +42,7 @@ interface AuthGateModalProps {
 
 export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   isOpen,
-  initialMode = 'register',
+  initialMode = 'login',
   localPreferences,
   canDismiss = true,
   onDismiss,
@@ -50,11 +50,11 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
 }) => {
   const [mode, setMode] = useState<'register' | 'login' | 'forgot'>(initialMode);
   const [usernameInput, setUsernameInput] = useState('');
-  const [signupEmail, setSignupEmail] = useState(localPreferences?.email || '');
-  const [displayName, setDisplayName] = useState(localPreferences?.name || '');
+  const [signupEmail, setSignupEmail] = useState('');
+  const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [recoveryEmail, setRecoveryEmail] = useState(localPreferences?.email || '');
+  const [recoveryEmail, setRecoveryEmail] = useState('');
   const [resetSent, setResetSent] = useState(false);
 
   const [availability, setAvailability] = useState<{
@@ -66,20 +66,26 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const resetAllFields = () => {
+    setUsernameInput('');
+    setSignupEmail('');
+    setDisplayName('');
+    setPassword('');
+    setShowPassword(false);
+    setRecoveryEmail('');
+    setResetSent(false);
+    setAvailability({ status: 'idle' });
+    setErrorMessage(null);
+  };
+
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
-      setErrorMessage(null);
-      setResetSent(false);
-      setDisplayName(prev => prev || localPreferences?.name || '');
-      if (localPreferences?.email) {
-        setSignupEmail(prev => prev || localPreferences.email || '');
-        setRecoveryEmail(prev => prev || localPreferences.email || '');
-      }
+      resetAllFields();
     } else {
-      setPassword('');
+      resetAllFields();
     }
-  }, [isOpen, initialMode, localPreferences?.name, localPreferences?.email]);
+  }, [isOpen, initialMode]);
 
   // Lock background scroll while modal is open
   useEffect(() => {
@@ -255,9 +261,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-emerald-50 mt-0.5 leading-snug">
-                {canDismiss
-                  ? 'Crie sua conta com e-mail real e @usuário único para recuperar a senha quando precisar.'
-                  : 'Entre ou crie sua conta gratuita para salvar suas listas e usar o app em qualquer aparelho.'}
+                As 10 primeiras contas são totalmente grátis! Entre ou crie a sua agora.
               </p>
             </div>
           </div>
@@ -268,8 +272,8 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           <div className="px-6 pt-5">
             <div className="grid grid-cols-2 p-1 rounded-2xl bg-gray-100 dark:bg-gray-800/80 gap-1">
               {[
+                { id: 'login' as const, label: 'Entrar' },
                 { id: 'register' as const, label: 'Criar Conta' },
-                { id: 'login' as const, label: 'Já tenho conta' },
               ].map(tab => {
                 const active = mode === tab.id;
                 return (
@@ -278,8 +282,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     type="button"
                     onClick={() => {
                       setMode(tab.id);
-                      setErrorMessage(null);
-                      setResetSent(false);
+                      resetAllFields();
                     }}
                     className={`relative py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
                       active
@@ -399,7 +402,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
           </form>
         ) : (
         /* Form */
-        <form onSubmit={handleSubmit} className="p-6 pt-4 space-y-4">
+        <form onSubmit={handleSubmit} autoComplete="off" className="p-6 pt-4 space-y-4">
           {/* Unique Username (Register) OR Email/Username (Login) */}
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-gray-700 dark:text-gray-200">
@@ -416,7 +419,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
               )}
               <input
                 type="text"
-                autoComplete={mode === 'login' ? 'email' : 'username'}
+                autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
                 value={usernameInput}
@@ -495,7 +498,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                     <input
                       type="email"
-                      autoComplete="email"
+                      autoComplete="off"
                       autoCapitalize="none"
                       spellCheck={false}
                       value={signupEmail}
@@ -534,6 +537,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                     <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                     <input
                       type="text"
+                      autoComplete="off"
                       value={displayName}
                       onChange={e => setDisplayName(e.target.value)}
                       placeholder="Ex: Carlos Silva"

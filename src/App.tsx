@@ -169,6 +169,7 @@ export default function App() {
     }
   }, [activeTab, firebaseUser]);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authSessionKey, setAuthSessionKey] = useState(0);
   const [hasDismissedAuth, setHasDismissedAuth] = useState(false);
   const [activeBroadcast, setActiveBroadcast] = useState<BroadcastMessage | null>(null);
   const seenBroadcastIdsRef = useRef<Set<string>>(new Set());
@@ -799,7 +800,12 @@ export default function App() {
     setIsQrScannerOpen(false);
     setActiveTab('dashboard');
     setSyncState('synced');
+    setActiveBroadcast(null);
+    seenBroadcastIdsRef.current.clear();
+    hasLoadedBroadcastsOnceRef.current = false;
+    lastSummaryJsonRef.current = '';
     setHasDismissedAuth(false);
+    setAuthSessionKey(k => k + 1);
     setIsAuthModalOpen(true);
   };
 
@@ -1605,8 +1611,9 @@ export default function App() {
     return (
       <div className="min-h-screen w-full bg-gradient-to-br from-[#0F241B] via-[#123325] to-[#16A36A] flex flex-col items-center justify-center p-4">
         <AuthGateModal
+          key={`auth-gate-${authSessionKey}`}
           isOpen={!showStartupIntro}
-          localPreferences={user}
+          initialMode="login"
           canDismiss={false}
           onAuthenticated={handleAuthenticated}
         />
@@ -2019,8 +2026,9 @@ export default function App() {
 
       {/* LOGIN FÁCIL / CADASTRO ÚNICO (Firebase Auth + Firestore) */}
       <AuthGateModal
+        key={`auth-modal-${authSessionKey}`}
         isOpen={isAuthModalOpen && !showStartupIntro}
-        localPreferences={user}
+        initialMode="login"
         canDismiss={true}
         onDismiss={() => {
           setHasDismissedAuth(true);
