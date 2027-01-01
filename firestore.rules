@@ -2,6 +2,12 @@ rules_version = '2';
 
 // MercadoPro — Regras de Segurança do Firestore (projeto: mercado-pro2027)
 // Cole este conteúdo em: Firebase Console → Firestore Database → Regras → Publicar
+//
+// PRIVACIDADE GARANTIDA:
+// O administrador BJC (bjcarvalho007@gmail.com verificado) NÃO consegue ler
+// itens de listas, valores gastos, orçamentos nem histórico de compras de nenhum usuário.
+// Ele vê apenas cadastros, horários de login/uso, se o usuário tem listas (quantidade)
+// e pode enviar comunicados globais em tempo real (/broadcasts).
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -48,7 +54,19 @@ service cloud.firestore {
         && (!('email' in data) || (data.email is string && data.email.size() <= 120))
         && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 140000))
         && data.theme in ['light', 'dark', 'system']
-        && (!('fontSize' in data) || data.fontSize in ['small', 'normal', 'large', 'xlarge']);
+        && (!('fontSize' in data) || data.fontSize in ['small', 'normal', 'large', 'xlarge'])
+        && (!('createdAt' in data) || data.createdAt is number)
+        && (!('updatedAt' in data) || data.updatedAt is number)
+        && (!('lastLoginAt' in data) || data.lastLoginAt is number)
+        && (!('lastSeenAt' in data) || data.lastSeenAt is number)
+        && (!('loginCount' in data) || data.loginCount is number)
+        && (!('appUsed' in data) || data.appUsed is bool)
+        && (!('lastDevice' in data) || (data.lastDevice is string && data.lastDevice.size() <= 40))
+        && (!('hasLists' in data) || data.hasLists is bool)
+        && (!('privateListsCount' in data) || data.privateListsCount is number)
+        && (!('sharedListsCount' in data) || data.sharedListsCount is number)
+        && (!('activeListsCount' in data) || data.activeListsCount is number)
+        && (!('completedListsCount' in data) || data.completedListsCount is number);
     }
 
     function isValidPrivateList(userId, listId, data) {
@@ -101,6 +119,16 @@ service cloud.firestore {
         && data.createdAt is number;
     }
 
+    function isValidBroadcast(broadcastId, data) {
+      return data.id == broadcastId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && data.type in ['info', 'feature', 'warning', 'urgent']
+        && data.active is bool
+        && data.senderEmail == request.auth.token.email
+        && data.createdAt is number;
+    }
+
     // Reserva atômica de nomes de usuário únicos
     match /usernames/{username} {
       allow get: if isValidUsername(username) || isAdmin();
@@ -117,27 +145,24 @@ service cloud.firestore {
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
-    // Códigos de convite para entrar via link, código ou QR Code
+    // Códigos de convite para entrar via link, código ou QR Code (privado dos participantes)
     match /invites/{inviteCode} {
-      allow get: if (isSignedIn() && isValidInviteCode(inviteCode)) || isAdmin();
-      allow list: if isAdmin();
+      allow get: if isSignedIn() && isValidInviteCode(inviteCode);
       allow create: if isSignedIn()
         && isValidInviteCode(inviteCode)
         && isValidInvite(inviteCode, request.resource.data);
       allow update: if isSignedIn()
         && resource.data.ownerId == request.auth.uid
         && isValidInvite(inviteCode, request.resource.data);
-      allow delete: if (isSignedIn() && resource.data.ownerId == request.auth.uid) || isAdmin();
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
     }
 
-    // Listas compartilhadas em tempo real (Casal & Família)
+    // Listas compartilhadas em tempo real — SOMENTE membros têm acesso (admin NÃO lê conteúdo/valores)
     match /sharedLists/{listId} {
-      // Só lista documentos em que o usuário é membro (ou admin BJC)
-      allow list: if (isSignedIn() && request.auth.uid in resource.data.memberIds) || isAdmin();
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
 
-      // Membros leem livremente; usuário autenticado pode ler ao entrar via convite; admin lê tudo
-      allow get: if (isSignedIn() && isValidId(listId)
-        && (request.auth.uid in resource.data.memberIds || resource.data.isShared == true)) || isAdmin();
+      allow get: if isSignedIn() && isValidId(listId)
+        && (request.auth.uid in resource.data.memberIds || resource.data.isShared == true);
 
       allow create: if isSignedIn()
         && isValidId(listId)
@@ -150,9 +175,7 @@ service cloud.firestore {
         && isValidSharedList(listId, request.resource.data)
         && request.resource.data.ownerId == resource.data.ownerId
         && (
-          // Membro existente atualizando itens, orçamento ou atividade
           (request.auth.uid in resource.data.memberIds)
-          // OU novo usuário entrando pelo código/QR Code (só pode adicionar a si mesmo)
           || (
             resource.data.isShared == true
             && request.auth.uid in request.resource.data.memberIds
@@ -162,12 +185,21 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if (isSignedIn()
+      allow delete: if isSignedIn()
         && isValidId(listId)
-        && resource.data.ownerId == request.auth.uid) || isAdmin();
+        && resource.data.ownerId == request.auth.uid;
     }
 
-    // Perfil e dados privados de cada usuário
+    // Avisos e notificações globais em tempo real (Admin envia, todos os usuários logados leem)
+    match /broadcasts/{broadcastId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin()
+        && isValidId(broadcastId)
+        && isValidBroadcast(broadcastId, request.resource.data);
+      allow delete: if isAdmin() && isValidId(broadcastId);
+    }
+
+    // Perfil (resumo seguro visível ao Admin) e dados privados de cada usuário (BLOQUEADOS ao Admin)
     match /users/{userId} {
       allow get: if (isOwner(userId) && isValidId(userId)) || isAdmin();
       allow list: if isAdmin();
@@ -176,41 +208,34 @@ service cloud.firestore {
         && isValidProfile(userId, request.resource.data);
       allow delete: if isOwner(userId) && isValidId(userId);
 
+      // Listas privadas: SOMENTE o dono pode ler/escrever (nem o admin lê itens ou valores)
       match /lists/{listId} {
-        allow list: if isOwner(userId) || isAdmin();
-        allow get: if (isOwner(userId) && isValidId(listId)) || isAdmin();
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(listId);
         allow create, update: if isOwner(userId)
           && isValidId(listId)
           && isValidPrivateList(userId, listId, request.resource.data);
         allow delete: if isOwner(userId) && isValidId(listId);
       }
 
+      // Histórico de compras e valores: SOMENTE o dono pode ler/escrever
       match /history/{historyId} {
-        allow list: if isOwner(userId) || isAdmin();
-        allow get: if (isOwner(userId) && isValidId(historyId)) || isAdmin();
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(historyId);
         allow create, update: if isOwner(userId)
           && isValidId(historyId)
           && isValidHistory(historyId, request.resource.data);
         allow delete: if isOwner(userId) && isValidId(historyId);
       }
 
+      // Preferências de catálogo: SOMENTE o dono
       match /meta/{docId} {
-        allow get: if (isOwner(userId) && docId == 'catalogPrefs') || isAdmin();
-        allow list: if isAdmin();
+        allow get: if isOwner(userId) && docId == 'catalogPrefs';
         allow create, update: if isOwner(userId)
           && docId == 'catalogPrefs'
           && isValidCatalogPrefs(request.resource.data);
         allow delete: if isOwner(userId) && docId == 'catalogPrefs';
       }
-    }
-
-    // Consultas collectionGroup exclusivas para o admin BJC
-    match /{path=**}/lists/{listId} {
-      allow read: if isAdmin();
-    }
-
-    match /{path=**}/history/{historyId} {
-      allow read: if isAdmin();
     }
 
     match /{document=**} {

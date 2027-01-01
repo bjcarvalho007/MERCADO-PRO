@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User as FirebaseUser } from 'firebase/auth';
-import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition } from './types';
+import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition, BroadcastMessage } from './types';
 import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST, normalizeItemName } from './services/storage';
 import { soundService } from './services/audio';
 import {
@@ -11,9 +11,10 @@ import {
   isAppHiddenOrBackground,
 } from './services/notifications';
 import { testFirestoreConnection } from './services/firebase';
-import { subscribeAuthState, logoutUser, syncClaimDisplayName, isValidRealEmail, isAdminEmail } from './services/auth';
+import { subscribeAuthState, logoutUser, syncClaimDisplayName, isValidRealEmail, isAdminEmail, detectDeviceLabel } from './services/auth';
 import {
   pushProfileToCloud,
+  pushUserUsageSummary,
   pushListToCloud,
   deleteListFromCloud,
   pushHistoryToCloud,
@@ -45,8 +46,15 @@ import { ListDetailView } from './components/ListDetailView';
 import { ProductsCatalogView } from './components/ProductsCatalogView';
 import { HistoryView } from './components/HistoryView';
 import { ProfileView } from './components/ProfileView';
+import { SettingsView } from './components/SettingsView';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { BroadcastNoticeBanner } from './components/BroadcastNoticeBanner';
 import { SupermarketModeView } from './components/SupermarketModeView';
+import {
+  subscribeBroadcasts,
+  getDismissedBroadcastIds,
+  dismissBroadcastId,
+} from './services/broadcasts';
 import { QuickAddDrawer } from './components/QuickAddDrawer';
 import { CreateListModal } from './components/CreateListModal';
 import { ShareListModal } from './components/ShareListModal';
@@ -71,7 +79,8 @@ const TAB_ORDER: Record<NavTab, number> = {
   catalog: 2,
   history: 3,
   profile: 4,
-  admin: 5,
+  settings: 5,
+  admin: 6,
 };
 
 const pageTransitionVariants = {
@@ -161,6 +170,10 @@ export default function App() {
   }, [activeTab, firebaseUser]);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [hasDismissedAuth, setHasDismissedAuth] = useState(false);
+  const [activeBroadcast, setActiveBroadcast] = useState<BroadcastMessage | null>(null);
+  const seenBroadcastIdsRef = useRef<Set<string>>(new Set());
+  const hasLoadedBroadcastsOnceRef = useRef(false);
+  const lastSummaryJsonRef = useRef<string>('');
   const suppressCatalogPushRef = useRef(false);
   const catalogPushTimerRef = useRef<number | null>(null);
   const suppressCategoriesPushRef = useRef(false);
@@ -386,10 +399,96 @@ export default function App() {
         sharedListsRef.current = [];
         seenActivityIdsRef.current.clear();
         hasLoadedSharedOnceRef.current = false;
+        seenBroadcastIdsRef.current.clear();
+        hasLoadedBroadcastsOnceRef.current = false;
+        lastSummaryJsonRef.current = '';
+        setActiveBroadcast(null);
       }
     });
     return unsubscribe;
   }, []);
+
+  // Real-time global announcements from Admin BJC (all logged-in users)
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const unsubscribe = subscribeBroadcasts(messages => {
+      const dismissed = new Set(getDismissedBroadcastIds());
+      const activeList = messages.filter(m => m && m.active && !dismissed.has(m.id));
+      const latest = activeList[0] || null;
+
+      if (!hasLoadedBroadcastsOnceRef.current) {
+        hasLoadedBroadcastsOnceRef.current = true;
+        messages.forEach(m => {
+          if (m?.id) seenBroadcastIdsRef.current.add(m.id);
+        });
+        if (latest) {
+          setActiveBroadcast(latest);
+        }
+        return;
+      }
+
+      if (latest && !seenBroadcastIdsRef.current.has(latest.id)) {
+        seenBroadcastIdsRef.current.add(latest.id);
+        setActiveBroadcast(latest);
+        soundService.playPartnerEventSound('add_item');
+        if (isAppHiddenOrBackground() && userRef.current.notificationsEnabled) {
+          showSystemNotification({
+            title: latest.title,
+            body: latest.message,
+            tag: `broadcast-${latest.id}`,
+          }).catch(() => {});
+        }
+      } else if (!latest) {
+        setActiveBroadcast(null);
+      }
+    });
+    return unsubscribe;
+  }, [firebaseUser]);
+
+  // Privacy-safe session & list-count summary sync (no item names or prices ever sent)
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
+    pushUserUsageSummary(uid, {
+      lastSeenAt: Date.now(),
+      lastDevice: detectDeviceLabel(),
+    });
+  }, [firebaseUser]);
+
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
+    const timer = window.setTimeout(() => {
+      const privateListsCount = lists.filter(l => !l.isShared).length;
+      const sharedListsCount = lists.filter(l => l.isShared).length;
+      const activeListsCount = lists.filter(l => l.status === 'active').length;
+      const completedListsCount = lists.filter(l => l.status === 'completed').length;
+      const hasLists = lists.length > 0;
+      const summary = {
+        hasLists,
+        privateListsCount,
+        sharedListsCount,
+        activeListsCount,
+        completedListsCount,
+        appUsed: hasLists || lists.some(l => (l.items || []).length > 0),
+        lastSeenAt: Date.now(),
+        lastDevice: detectDeviceLabel(),
+      };
+      const signature = JSON.stringify({
+        h: summary.hasLists,
+        p: summary.privateListsCount,
+        s: summary.sharedListsCount,
+        a: summary.activeListsCount,
+        c: summary.completedListsCount,
+        u: summary.appUsed,
+      });
+      if (signature !== lastSummaryJsonRef.current) {
+        lastSummaryJsonRef.current = signature;
+        pushUserUsageSummary(uid, summary);
+      }
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [firebaseUser, lists]);
 
   // Real-time Firestore subscriptions (works online & offline via persistentLocalCache)
   useEffect(() => {
@@ -1490,6 +1589,42 @@ export default function App() {
     setIsTourOpen(true);
   };
 
+  // Mandatory login gate: users must sign in to save and use MercadoPro
+  if (!authReady) {
+    return (
+      <div className="min-h-screen w-full bg-gradient-to-br from-[#0F241B] via-[#123325] to-[#16A36A] flex flex-col items-center justify-center p-6 text-white">
+        <div className="w-12 h-12 rounded-2xl border-4 border-white/25 border-t-white animate-spin mb-4" />
+        <p className="text-sm font-bold tracking-wide text-emerald-50">
+          Carregando MercadoPro...
+        </p>
+      </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return (
+      <div className="min-h-screen w-full bg-gradient-to-br from-[#0F241B] via-[#123325] to-[#16A36A] flex flex-col items-center justify-center p-4">
+        <AuthGateModal
+          isOpen={!showStartupIntro}
+          localPreferences={user}
+          canDismiss={false}
+          onAuthenticated={handleAuthenticated}
+        />
+
+        {!showStartupIntro && <FloatingInstallMascot />}
+
+        {showStartupIntro && (
+          <AppStartupIntro
+            userName={user.name}
+            activeListsCount={0}
+            favoritesCount={0}
+            onFinish={handleStartupIntroFinish}
+          />
+        )}
+      </div>
+    );
+  }
+
   // If in active supermarket mode, render full-screen supermarket view
   if (isSupermarketMode && supermarketList) {
     const freshList = lists.find(l => l.id === supermarketList.id) || supermarketList;
@@ -1715,21 +1850,7 @@ export default function App() {
                       syncProfileToSharedLists(updated);
                     }
                   }}
-                  onChangeFontSize={scale => {
-                    setUser(prev => {
-                      const updated = { ...prev, fontSize: scale };
-                      storageService.saveUserProfile(updated);
-                      if (firebaseUser) {
-                        runCloudTask(() => pushProfileToCloud(firebaseUser.uid, updated));
-                      }
-                      return updated;
-                    });
-                    applyFontSize(scale);
-                  }}
-                  onResetAllData={handleResetAllData}
-                  onOpenFaq={() => setIsFaqOpen(true)}
-                  onOpenIntro={() => setShowStartupIntro(true)}
-                  onOpenTour={() => setIsTourOpen(true)}
+                  onOpenSettings={() => navigateToTab('settings', null)}
                   isCloudAuthenticated={Boolean(firebaseUser)}
                   syncState={syncState}
                   onOpenAuth={() => setIsAuthModalOpen(true)}
@@ -1743,6 +1864,37 @@ export default function App() {
                   }}
                   isAdmin={isAdminEmail(firebaseUser?.email)}
                   onOpenAdmin={() => navigateToTab('admin', null)}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <SettingsView
+                  user={user}
+                  onUpdateUser={updated => {
+                    setUser(updated);
+                    userRef.current = updated;
+                    storageService.saveUserProfile(updated);
+                    if (firebaseUser) {
+                      runCloudTask(() => pushProfileToCloud(firebaseUser.uid, updated));
+                    }
+                  }}
+                  onChangeFontSize={scale => {
+                    setUser(prev => {
+                      const updated = { ...prev, fontSize: scale };
+                      userRef.current = updated;
+                      storageService.saveUserProfile(updated);
+                      if (firebaseUser) {
+                        runCloudTask(() => pushProfileToCloud(firebaseUser.uid, updated));
+                      }
+                      return updated;
+                    });
+                    applyFontSize(scale);
+                  }}
+                  onResetAllData={handleResetAllData}
+                  onOpenProfile={() => navigateToTab('profile', null)}
+                  onOpenFaq={() => setIsFaqOpen(true)}
+                  onOpenIntro={() => setShowStartupIntro(true)}
+                  onOpenTour={() => setIsTourOpen(true)}
                 />
               )}
 
@@ -1875,6 +2027,15 @@ export default function App() {
           setIsAuthModalOpen(false);
         }}
         onAuthenticated={handleAuthenticated}
+      />
+
+      {/* REAL-TIME GLOBAL ANNOUNCEMENTS FROM ADMIN BJC */}
+      <BroadcastNoticeBanner
+        message={activeBroadcast}
+        onDismiss={id => {
+          dismissBroadcastId(id);
+          setActiveBroadcast(null);
+        }}
       />
 
       {/* DUPLICATE ITEM ALERT MODAL */}

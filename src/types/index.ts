@@ -132,6 +132,32 @@ export interface UserProfile {
   budgetAlert75: boolean;
   budgetAlert90: boolean;
   budgetAlert100: boolean;
+  // Privacy-safe account telemetry (no item contents or spent values)
+  createdAt?: number;
+  updatedAt?: number;
+  lastLoginAt?: number;
+  lastSeenAt?: number;
+  loginCount?: number;
+  appUsed?: boolean;
+  lastDevice?: string;
+  hasLists?: boolean;
+  privateListsCount?: number;
+  sharedListsCount?: number;
+  activeListsCount?: number;
+  completedListsCount?: number;
+}
+
+export type BroadcastType = 'info' | 'feature' | 'warning' | 'urgent';
+
+export interface BroadcastMessage {
+  id: string;
+  title: string;
+  message: string;
+  type: BroadcastType;
+  active: boolean;
+  senderEmail: string;
+  senderName?: string;
+  createdAt: number;
 }
 
 export interface ShoppingHistoryRecord {

@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  updateDoc,
   deleteDoc,
   writeBatch,
   runTransaction,
@@ -149,6 +150,26 @@ export async function pushProfileToCloud(uid: string, profile: UserProfile): Pro
     await setDoc(doc(db, 'users', uid), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function pushUserUsageSummary(
+  uid: string,
+  summary: {
+    hasLists?: boolean;
+    privateListsCount?: number;
+    sharedListsCount?: number;
+    activeListsCount?: number;
+    completedListsCount?: number;
+    appUsed?: boolean;
+    lastSeenAt?: number;
+    lastDevice?: string;
+  }
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', uid), stripUndefined({ ...summary }));
+  } catch {
+    // Non-blocking privacy-safe summary sync
   }
 }
 

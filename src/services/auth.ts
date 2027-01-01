@@ -252,10 +252,22 @@ export async function registerWithUsername(
         createdAt: Date.now(),
       });
 
+      const now = Date.now();
       const userRef = doc(db, 'users', firebaseUser.uid);
       transaction.set(userRef, {
         ...profile,
-        updatedAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
+        lastLoginAt: now,
+        lastSeenAt: now,
+        loginCount: 1,
+        appUsed: false,
+        lastDevice: detectDeviceLabel(),
+        hasLists: false,
+        privateListsCount: 0,
+        sharedListsCount: 0,
+        activeListsCount: 0,
+        completedListsCount: 0,
       });
     });
 
@@ -328,10 +340,40 @@ export async function loginWithUsername(
       };
     }
 
+    // Record privacy-safe login timestamp & device label
+    const now = Date.now();
+    const prevCount =
+      profileSnap.exists() && typeof profileSnap.data()?.loginCount === 'number'
+        ? (profileSnap.data()?.loginCount as number)
+        : 0;
+    const nextLoginMeta = {
+      lastLoginAt: now,
+      lastSeenAt: now,
+      loginCount: prevCount + 1,
+      lastDevice: detectDeviceLabel(),
+    };
+    profile = { ...profile, ...nextLoginMeta };
+    if (profileSnap.exists()) {
+      updateDoc(doc(db, 'users', firebaseUser.uid), nextLoginMeta).catch(() => {});
+    }
+
     return { firebaseUser, profile };
   } catch (err) {
     throw new Error(formatFirebaseAuthError(err));
   }
+}
+
+export function detectDeviceLabel(): string {
+  if (typeof window === 'undefined') return 'Web';
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as { standalone?: boolean }).standalone === true;
+  if (isStandalone) return 'App Instalado (PWA)';
+  const ua = (window.navigator.userAgent || '').toLowerCase();
+  if (/iphone|ipad|ipod/.test(ua)) return 'iPhone / iPad';
+  if (/android/.test(ua)) return 'Celular Android';
+  if (/mobile/.test(ua)) return 'Celular';
+  return 'Computador';
 }
 
 export async function syncClaimDisplayName(username: string, displayName: string): Promise<void> {

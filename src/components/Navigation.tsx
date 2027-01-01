@@ -12,12 +12,13 @@ import {
   RefreshCw,
   ShoppingBag,
   HelpCircle,
-  ShieldCheck
+  ShieldCheck,
+  Settings
 } from 'lucide-react';
 import { SyncState } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type NavTab = 'dashboard' | 'lists' | 'catalog' | 'history' | 'profile' | 'admin';
+export type NavTab = 'dashboard' | 'lists' | 'catalog' | 'history' | 'profile' | 'settings' | 'admin';
 
 interface NavigationProps {
   activeTab: NavTab;
@@ -48,6 +49,11 @@ export const Navigation: React.FC<NavigationProps> = ({
     { id: 'catalog' as NavTab, label: 'Produtos', icon: BookOpen },
     { id: 'history' as NavTab, label: 'Histórico', icon: History },
     { id: 'profile' as NavTab, label: 'Perfil', icon: User },
+  ];
+
+  const desktopNavItems = [
+    ...navItems,
+    { id: 'settings' as NavTab, label: 'Configurações', icon: Settings },
   ];
 
   return (
@@ -200,7 +206,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 
         {/* Nav Links */}
         <nav className="space-y-1.5 flex-1 overflow-y-auto pr-0.5">
-          {navItems.map(item => {
+          {desktopNavItems.map(item => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
@@ -288,7 +294,8 @@ export const Navigation: React.FC<NavigationProps> = ({
         <div className="grid grid-cols-5 items-center relative max-w-md mx-auto">
           {navItems.map((item, idx) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const isActive =
+              activeTab === item.id || (item.id === 'profile' && activeTab === 'settings');
             return (
               <motion.button
                 key={item.id}

@@ -255,7 +255,9 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-emerald-50 mt-0.5 leading-snug">
-                Crie sua conta com e-mail real e @usuário único para recuperar a senha quando precisar.
+                {canDismiss
+                  ? 'Crie sua conta com e-mail real e @usuário único para recuperar a senha quando precisar.'
+                  : 'Entre ou crie sua conta gratuita para salvar suas listas e usar o app em qualquer aparelho.'}
               </p>
             </div>
           </div>

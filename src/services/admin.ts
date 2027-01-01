@@ -1,20 +1,21 @@
-import {
-  collection,
-  collectionGroup,
-  getDocs,
-  deleteDoc,
-  doc,
-  limit,
-  query,
-} from 'firebase/firestore';
+import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { isAdminEmail, reloadCurrentAuthUser } from './auth';
-import { normalizeInviteCode } from './cloudSync';
-import { ShoppingHistoryRecord, ShoppingList, UserProfile } from '../types';
+import { BroadcastMessage, UserProfile } from '../types';
 
 export interface AdminUserRecord extends UserProfile {
-  updatedAt?: number;
   createdAt?: number;
+  updatedAt?: number;
+  lastLoginAt?: number;
+  lastSeenAt?: number;
+  loginCount?: number;
+  appUsed?: boolean;
+  lastDevice?: string;
+  hasLists?: boolean;
+  privateListsCount?: number;
+  sharedListsCount?: number;
+  activeListsCount?: number;
+  completedListsCount?: number;
 }
 
 export interface AdminUsernameClaim {
@@ -22,22 +23,6 @@ export interface AdminUsernameClaim {
   username: string;
   displayName: string;
   createdAt?: number;
-}
-
-export interface AdminInviteRecord {
-  inviteCode: string;
-  listId: string;
-  listName: string;
-  ownerId: string;
-  createdAt?: number;
-}
-
-export interface AdminHistoryRecord extends ShoppingHistoryRecord {
-  _ownerUid?: string;
-}
-
-export interface AdminPrivateListRecord extends ShoppingList {
-  _ownerUid?: string;
 }
 
 export type AdminFetchErrorCode =
@@ -50,10 +35,7 @@ export type AdminFetchErrorCode =
 export interface AdminDashboardData {
   users: AdminUserRecord[];
   usernames: AdminUsernameClaim[];
-  sharedLists: ShoppingList[];
-  privateLists: AdminPrivateListRecord[];
-  history: AdminHistoryRecord[];
-  invites: AdminInviteRecord[];
+  broadcasts: BroadcastMessage[];
   errorCode: AdminFetchErrorCode;
   errorMessage?: string;
   fetchedAt: number;
@@ -61,19 +43,17 @@ export interface AdminDashboardData {
 
 const MAX_ADMIN_PULL = 500;
 
-function extractOwnerUidFromPath(path: string): string | undefined {
-  const match = path.match(/^users\/([^/]+)\//);
-  return match?.[1];
-}
-
+/**
+ * Privacy-first admin fetch:
+ * Reads ONLY public username claims, user summary metadata (logins, device,
+ * whether the user has lists & counts — NEVER items, prices, budgets or history),
+ * and global broadcasts sent by the admin.
+ */
 export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
   const empty: AdminDashboardData = {
     users: [],
     usernames: [],
-    sharedLists: [],
-    privateLists: [],
-    history: [],
-    invites: [],
+    broadcasts: [],
     errorCode: null,
     fetchedAt: Date.now(),
   };
@@ -87,7 +67,6 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     };
   }
 
-  // Ensure token freshness in case the admin just verified their email
   try {
     const refreshed = await reloadCurrentAuthUser();
     if (!refreshed.emailVerified) {
@@ -95,68 +74,43 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
         ...empty,
         errorCode: 'not_verified',
         errorMessage:
-          'Confirme o e-mail bjcarvalho007@gmail.com para liberar a leitura completa dos dados no Firebase.',
+          'Confirme o e-mail bjcarvalho007@gmail.com para liberar o painel administrativo no Firebase.',
       };
     }
     await currentUser.getIdToken(true);
   } catch {
-    // Proceed — if offline or transient error, Firestore calls below report clearly
+    // Proceed — Firestore calls below report clearly if blocked or offline
   }
 
   try {
-    const [
-      usersSnap,
-      usernamesSnap,
-      sharedListsSnap,
-      invitesSnap,
-      privateListsSnap,
-      historySnap,
-    ] = await Promise.all([
+    const [usersSnap, usernamesSnap, broadcastsSnap] = await Promise.all([
       getDocs(query(collection(db, 'users'), limit(MAX_ADMIN_PULL))),
       getDocs(query(collection(db, 'usernames'), limit(MAX_ADMIN_PULL))),
-      getDocs(query(collection(db, 'sharedLists'), limit(MAX_ADMIN_PULL))),
-      getDocs(query(collection(db, 'invites'), limit(MAX_ADMIN_PULL))),
-      getDocs(query(collectionGroup(db, 'lists'), limit(MAX_ADMIN_PULL))),
-      getDocs(query(collectionGroup(db, 'history'), limit(MAX_ADMIN_PULL))),
+      getDocs(query(collection(db, 'broadcasts'), orderBy('createdAt', 'desc'), limit(50))).catch(
+        () => null
+      ),
     ]);
 
     const users: AdminUserRecord[] = usersSnap.docs
       .map(d => ({ ...(d.data() as AdminUserRecord), id: d.id }))
-      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+      .sort(
+        (a, b) =>
+          (b.lastSeenAt || b.lastLoginAt || b.updatedAt || b.createdAt || 0) -
+          (a.lastSeenAt || a.lastLoginAt || a.updatedAt || a.createdAt || 0)
+      );
 
     const usernames: AdminUsernameClaim[] = usernamesSnap.docs
       .map(d => d.data() as AdminUsernameClaim)
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-    const sharedLists: ShoppingList[] = sharedListsSnap.docs
-      .map(d => d.data() as ShoppingList)
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-
-    const invites: AdminInviteRecord[] = invitesSnap.docs
-      .map(d => d.data() as AdminInviteRecord)
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-
-    const privateLists: AdminPrivateListRecord[] = privateListsSnap.docs
-      .map(d => ({
-        ...(d.data() as ShoppingList),
-        _ownerUid: extractOwnerUidFromPath(d.ref.path) || (d.data() as ShoppingList).ownerId,
-      }))
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-
-    const history: AdminHistoryRecord[] = historySnap.docs
-      .map(d => ({
-        ...(d.data() as ShoppingHistoryRecord),
-        _ownerUid: extractOwnerUidFromPath(d.ref.path),
-      }))
-      .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
+    const broadcasts: BroadcastMessage[] = broadcastsSnap
+      ? broadcastsSnap.docs.map(d => d.data() as BroadcastMessage)
+      : [];
 
     return {
       users,
       usernames,
-      sharedLists,
-      privateLists,
-      history,
-      invites,
+      broadcasts,
       errorCode: null,
       fetchedAt: Date.now(),
     };
@@ -172,7 +126,7 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
         ...empty,
         errorCode: 'permission_denied',
         errorMessage:
-          'Publique as regras atualizadas (firestore.rules) no Firebase Console para ativar a visão completa de administrador.',
+          'Publique as regras atualizadas (firestore.rules) no Firebase Console para ativar o painel administrativo.',
       };
     }
     return {
@@ -181,16 +135,5 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
       errorMessage:
         'Não foi possível carregar os dados administrativos agora. Verifique sua conexão e tente novamente.',
     };
-  }
-}
-
-export async function adminDeleteSharedList(listId: string, inviteCode?: string): Promise<void> {
-  const currentUser = auth.currentUser;
-  if (!currentUser || !isAdminEmail(currentUser.email)) {
-    throw new Error('Acesso restrito ao administrador BJC.');
-  }
-  await deleteDoc(doc(db, 'sharedLists', listId));
-  if (inviteCode) {
-    await deleteDoc(doc(db, 'invites', normalizeInviteCode(inviteCode))).catch(() => {});
   }
 }
