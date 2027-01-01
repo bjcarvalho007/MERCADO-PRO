@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight,
@@ -12,9 +13,11 @@ import {
   ListChecks,
   History,
   User,
+  Settings,
   Type,
   HelpCircle,
   CheckCircle2,
+  PlusCircle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NavTab } from './Navigation';
@@ -38,8 +41,8 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'dashboard',
     title: 'Voltar para o Início',
     description:
-      'A qualquer momento e de qualquer tela, clique no nome MERCADOPRO para voltar imediatamente para o início do aplicativo.',
-    actionHint: 'Clique aqui para ir ao Início',
+      'De qualquer tela, toque no nome MERCADOPRO para voltar ao Início. Quando você tiver várias listas abertas, todas aparecem organizadas lá para você escolher.',
+    actionHint: 'Clique aqui para voltar ao Início',
     icon: Home,
     padding: 6,
   },
@@ -49,18 +52,29 @@ const TOUR_STEPS: TourStep[] = [
     tab: 'dashboard',
     title: 'Etapa 1: Crie sua Lista em Casa',
     description:
-      'Tudo começa aqui! Toque em "Nova Lista", dê um nome e defina um limite de gastos opcional usando o teclado numérico do próprio app.',
+      'Toque em "Nova Lista", dê um nome e defina um limite de gastos opcional usando o teclado numérico do próprio app. Você pode criar listas individuais ou compartilhadas em família.',
     actionHint: 'Comece criando sua lista aqui',
     icon: Plus,
     padding: 8,
   },
   {
+    id: 'quick-add',
+    selector: '[data-tour="quick-add-btn"]',
+    tab: 'dashboard',
+    title: 'Botão + em Tela Cheia',
+    description:
+      'Toque no "+" para abrir a tela cheia de adicionar produtos. Se houver mais de uma lista aberta, o app pergunta em qual lista salvar e avisa se o item já foi adicionado!',
+    actionHint: 'Adicione produtos escolhendo a lista',
+    icon: PlusCircle,
+    padding: 6,
+  },
+  {
     id: 'nav-catalog',
     selector: '[data-tour="nav-catalog"]',
     tab: 'dashboard',
-    title: 'Abra o Catálogo de Produtos',
+    title: 'Catálogo de Produtos',
     description:
-      'Agora vamos até a aba "Produtos" para ver suas categorias organizadas em cards compactos e montar seus favoritos.',
+      'Na aba "Produtos", todas as categorias ficam organizadas em cards compactos para você montar seus favoritos e adicionar com apenas 1 toque.',
     actionHint: 'Vamos para Produtos',
     icon: BookOpen,
     padding: 6,
@@ -69,21 +83,21 @@ const TOUR_STEPS: TourStep[] = [
     id: 'catalog-categories',
     selector: '[data-tour="catalog-categories"]',
     tab: 'catalog',
-    title: 'Cards de Categoria & Favoritos',
+    title: 'Favoritos & Sem Itens Repetidos',
     description:
-      'Toque em qualquer card de categoria para abrir os itens, marque a estrelinha (⭐) para favoritar e adicione à lista com 1 toque (sem itens repetidos!).',
-    actionHint: 'Toque numa categoria para favoritar',
+      'Toque em uma categoria, marque a estrelinha (⭐) para favoritar e adicione à lista. Se alguém já colocou o item na lista (inclusive compartilhada), o app alerta com som e pergunta se deseja somar mais.',
+    actionHint: 'Toque numa categoria para explorar',
     icon: Star,
-    padding: 8,
+    padding: 6,
   },
   {
     id: 'nav-lists',
     selector: '[data-tour="nav-lists"]',
     tab: 'lists',
-    title: 'Suas Listas & Modo Supermercado',
+    title: 'Listas, Compartilhamento & Modo Compras',
     description:
-      'Em "Minhas Listas", primeiro monte tudo em "1. Editar Lista". Quando chegar ao supermercado, toque em "2. Compras" para iniciar no Modo Supermercado com filtros grandes e lixeira em cada item!',
-    actionHint: 'Gerencie as 2 etapas aqui',
+      'Monte tudo em "1. Editar Lista" e no mercado abra "2. Compras" com filtros grandes e botão de lixeira. Em listas compartilhadas, apenas quem criou pode apagar a lista inteira.',
+    actionHint: 'Gerencie suas listas e compras aqui',
     icon: ListChecks,
     padding: 6,
   },
@@ -91,10 +105,10 @@ const TOUR_STEPS: TourStep[] = [
     id: 'nav-history',
     selector: '[data-tour="nav-history"]',
     tab: 'history',
-    title: 'Histórico de Compras',
+    title: 'Histórico com Gráficos',
     description:
-      'Toda compra finalizada no caixa fica guardada aqui com data, itens e valores. Você pode consultar gastos ou reutilizar uma lista antiga em 1 segundo.',
-    actionHint: 'Consulte e reutilize compras',
+      'Veja todas as compras finalizadas e acompanhe a variação dos seus gastos com filtros fáceis por Semana, Mês ou Ano. Também dá para reutilizar uma lista antiga em 1 segundo.',
+    actionHint: 'Consulte gastos por semana, mês ou ano',
     icon: History,
     padding: 6,
   },
@@ -102,34 +116,34 @@ const TOUR_STEPS: TourStep[] = [
     id: 'nav-profile',
     selector: '[data-tour="nav-profile"]',
     tab: 'profile',
-    title: 'Seu Perfil e Configurações',
+    title: 'Meu Perfil Separado',
     description:
-      'Aqui você personaliza nome, foto ou avatar animado, tema claro/escuro, backups e também encontra o botão seguro para redefinir o app.',
-    actionHint: 'Personalize sua conta',
+      'Agora o Perfil é separado das Configurações! Aqui ficam seu nome, foto ou avatar animado, dados da conta e troca de senha. Ao sair da conta, os dados ficam limpos e volta sempre ao login.',
+    actionHint: 'Gerencie sua identidade e conta',
     icon: User,
     padding: 6,
   },
   {
-    id: 'font-size',
+    id: 'settings-area',
     selector: '[data-tour="font-size-selector"]',
-    tab: 'profile',
-    title: 'Ajuste o Tamanho das Letras',
+    tab: 'settings',
+    title: 'Configurações, Tema Claro & Letras',
     description:
-      'Escolha Pequeno, Padrão, Grande ou Extra com prévia na hora! Todo o aplicativo se reorganiza automaticamente sem cortar nem sobrepor textos.',
-    actionHint: 'Escolha o melhor tamanho de leitura',
-    icon: Type,
-    padding: 10,
+      'O app abre sempre no modo claro por padrão (e mantém o escuro salvo se você escolher). Em Configurações também ficam tamanho das letras, sons, avisos na tela de bloqueio, backup e modo offline.',
+    actionHint: 'Ajuste aparência, sons e leitura',
+    icon: Settings,
+    padding: 8,
   },
   {
     id: 'faq-btn',
     selector: '[data-tour="faq-btn"]',
-    tab: 'profile',
+    tab: 'dashboard',
     title: 'Guia & FAQ Sempre à Mão',
     description:
-      'Ficou com alguma dúvida ou quer rever o tutorial? Toque aqui a qualquer momento para abrir o passo a passo completo e as perguntas frequentes.',
+      'Ficou com alguma dúvida ou quer rever este tutorial? Toque aqui a qualquer momento para abrir o passo a passo completo, dicas offline e perguntas frequentes.',
     actionHint: 'Ajuda rápida quando precisar',
     icon: HelpCircle,
-    padding: 8,
+    padding: 6,
   },
 ];
 
@@ -166,6 +180,10 @@ function findVisibleElement(selector: string): HTMLElement | null {
   return null;
 }
 
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(val, max));
+}
+
 export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
   isOpen,
   onClose,
@@ -174,17 +192,23 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
 }) => {
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState<TargetRect | null>(null);
+  const [cardSize, setCardSize] = useState<{ w: number; h: number }>({ w: 360, h: 290 });
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1024,
     h: typeof window !== 'undefined' ? window.innerHeight : 768,
   }));
 
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const currentStep = TOUR_STEPS[stepIndex];
   const isLastStep = stepIndex === TOUR_STEPS.length - 1;
 
   const measureTarget = useCallback(
     (shouldScroll = false) => {
       if (!isOpen || !currentStep) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setViewport({ w: vw, h: vh });
+
       const el = findVisibleElement(currentStep.selector);
       if (!el) {
         setRect(null);
@@ -193,28 +217,52 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
 
       if (shouldScroll) {
         const rawRect = el.getBoundingClientRect();
-        const isOutOfView =
-          rawRect.top < 70 || rawRect.bottom > window.innerHeight - 90;
+        const isOutOfView = rawRect.top < 72 || rawRect.bottom > vh - 100;
         if (isOutOfView) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }
 
       const r = el.getBoundingClientRect();
       const pad = currentStep.padding ?? 6;
-      const top = Math.max(4, r.top - pad);
-      const left = Math.max(4, r.left - pad);
-      const width = Math.min(window.innerWidth - left - 4, r.width + pad * 2);
-      const height = Math.min(window.innerHeight - top - 4, r.height + pad * 2);
+      const top = Math.max(6, r.top - pad);
+      const left = Math.max(6, r.left - pad);
+      const width = Math.min(vw - left - 6, Math.max(24, r.width + pad * 2));
+      // Cap very tall sections (e.g. entire category grids) so the tooltip always has clean room
+      const maxHighlightHeight = Math.max(120, Math.min(r.height + pad * 2, vh * 0.44));
+      const height = Math.min(vh - top - 6, maxHighlightHeight);
+
       setRect({ top, left, width, height });
     },
     [isOpen, currentStep]
   );
 
+  // Measure actual tooltip card height so it NEVER clips off top/bottom/sides
+  useEffect(() => {
+    if (!isOpen || !cardRef.current) return;
+    const node = cardRef.current;
+
+    const updateSize = () => {
+      const r = node.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setCardSize(prev =>
+          Math.abs(prev.w - r.width) > 1 || Math.abs(prev.h - r.height) > 1
+            ? { w: r.width, h: r.height }
+            : prev
+        );
+      }
+    };
+
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, [isOpen, stepIndex, viewport.w, viewport.h]);
+
   const onNavigateTabRef = useRef(onNavigateTab);
   onNavigateTabRef.current = onNavigateTab;
 
-  // Reset to step 0 when opened
+  // Reset to step 0 when opened & lock accidental background click-through
   useEffect(() => {
     if (isOpen) {
       setStepIndex(0);
@@ -231,27 +279,39 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
     const timers = [
       window.setTimeout(() => measureTarget(true), 80),
       window.setTimeout(() => measureTarget(true), 280),
-      window.setTimeout(() => measureTarget(false), 520),
-      window.setTimeout(() => measureTarget(false), 820),
+      window.setTimeout(() => measureTarget(false), 540),
+      window.setTimeout(() => measureTarget(false), 860),
     ];
 
     const handleViewportChange = () => {
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
       measureTarget(false);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        try {
+          localStorage.setItem('mercadopro_intro_seen', 'true');
+        } catch {
+          // Ignore
+        }
+        onClose(false);
+      }
     };
 
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       timers.forEach(id => window.clearTimeout(id));
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('keydown', handleKeyDown);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, stepIndex]);
 
-  if (!isOpen || !currentStep) return null;
+  if (!isOpen || !currentStep || typeof document === 'undefined') return null;
 
   const markSeen = () => {
     try {
@@ -295,48 +355,65 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
     setStepIndex(prev => Math.max(0, prev - 1));
   };
 
-  // Calculate smart tooltip position (avoid covering the highlighted target)
-  const cardWidth = Math.min(370, viewport.w - 24);
-  let cardStyle: React.CSSProperties = {
-    width: cardWidth,
-    left: Math.max(12, (viewport.w - cardWidth) / 2),
-    top: Math.max(16, (viewport.h - 260) / 2),
-  };
+  // Safe, viewport-clamped tooltip positioning using REAL card height
+  const SAFE_MARGIN = 12;
+  const GAP = 14;
+  const cardWidth = Math.min(390, viewport.w - SAFE_MARGIN * 2);
+  const measuredHeight = Math.min(cardSize.h || 290, viewport.h - SAFE_MARGIN * 2);
 
-  let pointerPlacement: 'top' | 'bottom' | 'none' = 'none';
+  let topPos = clamp((viewport.h - measuredHeight) / 2, SAFE_MARGIN, Math.max(SAFE_MARGIN, viewport.h - measuredHeight - SAFE_MARGIN));
+  let leftPos = clamp((viewport.w - cardWidth) / 2, SAFE_MARGIN, Math.max(SAFE_MARGIN, viewport.w - cardWidth - SAFE_MARGIN));
 
   if (rect) {
-    const spaceBelow = viewport.h - (rect.top + rect.height);
-    const spaceAbove = rect.top;
-    const preferredLeft = Math.min(
-      Math.max(12, rect.left + rect.width / 2 - cardWidth / 2),
-      viewport.w - cardWidth - 12
-    );
+    const spaceBelow = viewport.h - (rect.top + rect.height) - SAFE_MARGIN - GAP;
+    const spaceAbove = rect.top - SAFE_MARGIN - GAP;
+    const spaceRight = viewport.w - (rect.left + rect.width) - SAFE_MARGIN - GAP;
 
-    if (spaceBelow >= 230 || spaceBelow >= spaceAbove) {
-      const topPos = Math.min(rect.top + rect.height + 16, viewport.h - 24);
-      cardStyle = {
-        width: cardWidth,
-        left: preferredLeft,
-        top: Math.max(12, Math.min(topPos, viewport.h - 260)),
-      };
-      pointerPlacement = 'top';
+    // On desktop when highlighting narrow sidebar items, place card neatly to the right
+    if (viewport.w >= 768 && rect.left < 270 && rect.width <= 270 && spaceRight >= cardWidth) {
+      leftPos = clamp(
+        rect.left + rect.width + GAP,
+        SAFE_MARGIN,
+        Math.max(SAFE_MARGIN, viewport.w - cardWidth - SAFE_MARGIN)
+      );
+      topPos = clamp(
+        rect.top + rect.height / 2 - measuredHeight / 2,
+        SAFE_MARGIN,
+        Math.max(SAFE_MARGIN, viewport.h - measuredHeight - SAFE_MARGIN)
+      );
     } else {
-      const bottomPos = Math.max(16, viewport.h - rect.top + 16);
-      cardStyle = {
-        width: cardWidth,
-        left: preferredLeft,
-        bottom: Math.min(bottomPos, viewport.h - 20),
-      };
-      pointerPlacement = 'bottom';
+      leftPos = clamp(
+        rect.left + rect.width / 2 - cardWidth / 2,
+        SAFE_MARGIN,
+        Math.max(SAFE_MARGIN, viewport.w - cardWidth - SAFE_MARGIN)
+      );
+
+      if (spaceBelow >= measuredHeight) {
+        topPos = rect.top + rect.height + GAP;
+      } else if (spaceAbove >= measuredHeight) {
+        topPos = rect.top - GAP - measuredHeight;
+      } else if (spaceBelow >= spaceAbove) {
+        topPos = clamp(
+          viewport.h - measuredHeight - SAFE_MARGIN,
+          SAFE_MARGIN,
+          Math.max(SAFE_MARGIN, viewport.h - measuredHeight - SAFE_MARGIN)
+        );
+      } else {
+        topPos = SAFE_MARGIN;
+      }
     }
   }
 
+  // Final hard clamp guarantees the entire card stays 100% visible inside the viewport
+  topPos = clamp(topPos, SAFE_MARGIN, Math.max(SAFE_MARGIN, viewport.h - measuredHeight - SAFE_MARGIN));
+  leftPos = clamp(leftPos, SAFE_MARGIN, Math.max(SAFE_MARGIN, viewport.w - cardWidth - SAFE_MARGIN));
+
+  const placeBadgeBelow = rect ? rect.top < 38 : false;
   const StepIcon = currentStep.icon;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-[90]"
+      className="fixed inset-0 z-[180]"
       role="dialog"
       aria-modal="true"
       aria-label="Tour interativo passo a passo"
@@ -364,7 +441,7 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
             height: rect.height,
           }}
           transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed z-[91] rounded-2xl bg-transparent cursor-pointer focus:outline-hidden"
+          className="fixed z-[181] rounded-2xl bg-transparent cursor-pointer focus:outline-hidden"
           style={{
             boxShadow:
               '0 0 0 9999px rgba(0, 0, 0, 0.72), 0 0 0 3px #16A36A, 0 0 28px rgba(22, 163, 106, 0.7)',
@@ -373,24 +450,36 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
           {/* Animated pulsing outer ring */}
           <span className="absolute -inset-1.5 rounded-[1.15rem] border-2 border-[#34D399] animate-ping opacity-60 pointer-events-none" />
 
-          {/* Floating "Toque aqui" badge on the target itself */}
-          <span className="absolute -top-7 right-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#16A36A] text-white text-[10px] font-black shadow-lg whitespace-nowrap pointer-events-none animate-bounce">
+          {/* Floating "Clique aqui" badge positioned safely inside viewport */}
+          <span
+            className={`absolute ${
+              placeBadgeBelow ? '-bottom-7' : '-top-7'
+            } ${
+              rect.left + rect.width > viewport.w - 110 ? 'right-0' : 'left-0'
+            } inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#16A36A] text-white text-[10px] font-black shadow-lg whitespace-nowrap pointer-events-none animate-bounce`}
+          >
             <MousePointerClick className="w-3 h-3" />
             <span>Clique aqui</span>
           </span>
         </motion.button>
       )}
 
-      {/* Floating Instruction Card */}
+      {/* Floating Instruction Card — NEVER clips off-screen */}
       <AnimatePresence mode="wait">
         <motion.div
+          ref={cardRef}
           key={currentStep.id}
-          initial={{ opacity: 0, y: pointerPlacement === 'bottom' ? -12 : 14, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.96 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          style={cardStyle}
-          className="fixed z-[95] bg-white dark:bg-[#1D2521] border-2 border-[#16A36A]/50 rounded-3xl shadow-2xl p-4 sm:p-5 max-h-[65vh] overflow-y-auto"
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          style={{
+            width: cardWidth,
+            left: leftPos,
+            top: topPos,
+            maxHeight: `calc(100dvh - ${SAFE_MARGIN * 2}px)`,
+          }}
+          className="fixed z-[185] bg-white dark:bg-[#1D2521] border-2 border-[#16A36A]/55 rounded-3xl shadow-2xl p-4 sm:p-5 overflow-y-auto"
         >
           {/* Top Bar: Step Counter + Skip */}
           <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -402,19 +491,19 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
             <button
               type="button"
               onClick={handleSkip}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold text-gray-500 hover:text-gray-800 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer shrink-0"
             >
-              <span>Pular tour</span>
+              <span>Pular</span>
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Progress Dots */}
-          <div className="grid grid-cols-9 gap-1 mb-3">
+          {/* Dynamic Progress Bars */}
+          <div className="flex items-center gap-1 mb-3">
             {TOUR_STEPS.map((s, idx) => (
               <span
                 key={s.id}
-                className={`h-1 rounded-full transition-all duration-300 ${
+                className={`h-1 flex-1 rounded-full transition-all duration-300 ${
                   idx === stepIndex
                     ? 'bg-[#16A36A]'
                     : idx < stepIndex
@@ -426,7 +515,7 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
           </div>
 
           {/* Step Content */}
-          <div className="flex items-start gap-3 mb-3.5">
+          <div className="flex items-start gap-3 mb-3">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#16A36A] to-[#21B77A] text-white flex items-center justify-center shrink-0 shadow-md shadow-[#16A36A]/25">
               <StepIcon className="w-5 h-5 stroke-[2.3]" />
             </div>
@@ -434,13 +523,13 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
               <h3 className="text-sm sm:text-base font-black text-gray-900 dark:text-white leading-snug">
                 {currentStep.title}
               </h3>
-              <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed mt-1">
+              <p className="text-xs sm:text-[13px] text-gray-600 dark:text-gray-300 leading-relaxed mt-1">
                 {currentStep.description}
               </p>
             </div>
           </div>
 
-          {/* Hint Pill */}
+          {/* Hint Callout */}
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#16A36A] dark:text-[#21B77A] bg-[#16A36A]/10 px-3 py-1.5 rounded-xl mb-3.5">
             <MousePointerClick className="w-3.5 h-3.5 shrink-0" />
             <span className="leading-snug">{currentStep.actionHint}</span>
@@ -463,7 +552,7 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
               <button
                 type="button"
                 onClick={handleNext}
-                className="flex-1 min-w-[8rem] py-2 px-4 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs font-extrabold shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
+                className="flex-1 min-w-[8rem] py-2.5 px-4 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs font-extrabold shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer"
               >
                 <span>Próximo</span>
                 <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -481,6 +570,7 @@ export const GuidedTourOverlay: React.FC<GuidedTourOverlayProps> = ({
           </div>
         </motion.div>
       </AnimatePresence>
-    </div>
+    </div>,
+    document.body
   );
 };

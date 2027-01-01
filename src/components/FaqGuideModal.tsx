@@ -19,7 +19,10 @@ import {
   Layers,
   ArrowRight,
   SlidersHorizontal,
-  Filter
+  Filter,
+  BarChart3,
+  ShieldCheck,
+  WifiOff
 } from 'lucide-react';
 import { soundService } from '../services/audio';
 
@@ -54,22 +57,22 @@ export const FaqGuideModal: React.FC<FaqGuideModalProps> = ({
         'Os preços iniciam limpos para você listar tudo em casa sem preocupação.',
         'Após criar, o app abre a sua lista na Etapa 1 ("Modo Lista") para você adicionar e revisar os itens antes de ir ao mercado.'
       ],
-      tip: 'Para voltar para a tela inicial a qualquer momento (de qualquer aba), basta clicar no nome/logo MERCADOPRO no topo do celular ou na barra lateral do computador.'
+      tip: 'Para voltar para a tela inicial a qualquer momento, toque no logo MERCADOPRO. Quando você tiver várias listas abertas, todas aparecem organizadas em grade na tela Início para você escolher.'
     },
     {
       number: '2',
-      title: 'Favoritos & Cards de Categoria',
-      subtitle: 'Categorias compactas e 1 toque para adicionar',
+      title: 'Adicionar Produto em Tela Cheia (+)',
+      subtitle: 'Escolha em qual lista salvar o item',
       icon: Star,
       color: 'bg-amber-500',
-      description: 'As categorias aparecem como cards compactos e práticos em Produtos, nas Listas e no Modo Supermercado, priorizando sempre onde você já tem favoritos.',
+      description: 'Tocar no botão "+" abre a tela cheia de adicionar produtos com busca rápida, categorias e aviso inteligente de itens repetidos.',
       instructions: [
-        'Logo de cara, o app mostra os seus Favoritos e apenas as categorias que já possuem itens favoritados. Toque em "Ver todas" se quiser explorar todas as categorias.',
-        'Toque em qualquer card de categoria para abrir a lista de produtos daquela seção e favoritar tocando na estrelinha (⭐) ou adicionar à lista com 1 toque.',
-        'Use também a Barra de Adição Rápida digitando o nome do produto (ex: "Arroz", "Leite") para adicionar em segundos.',
-        'Sem itens repetidos: se você tentar adicionar um produto que já está na lista, o app avisa ("Esse produto já está na lista!") e permite apenas somar à quantidade existente.'
+        'Mais de uma lista aberta? Logo no topo aparece "Adicionar em qual lista?" para você escolher exatamente onde o produto será salvo.',
+        'Os seus Favoritos e categorias com itens favoritados aparecem primeiro para agilizar. Toque em "Ver todas" se quiser explorar o restante.',
+        'Toque na estrelinha (⭐) para favoritar qualquer produto ou clique para adicionar com 1 toque.',
+        'Aviso de repetido: se o produto já estiver na lista, o app avisa na tela e pergunta se você quer somar mais (e quantos). Em listas compartilhadas, alerta com som que outra pessoa já colocou o item!'
       ],
-      tip: 'Você pode favoritar ou desfavoritar qualquer produto na aba "Produtos", nas Listas ou dentro do próprio Modo Supermercado.'
+      tip: 'Você também pode usar os cards de categoria dentro de "Produtos", nas Listas ou no próprio Modo Supermercado.'
     },
     {
       number: '3',
@@ -77,12 +80,12 @@ export const FaqGuideModal: React.FC<FaqGuideModalProps> = ({
       subtitle: 'Quando estiver no mercado, inicie a compra',
       icon: Filter,
       color: 'bg-blue-500',
-      description: 'Quando chegar no supermercado, toque em "Entrar no Modo Supermercado" (ou "2. Compras") para iniciar a compra com foco total, filtros grandes e lixeira em cada item.',
+      description: 'Quando chegar no supermercado, toque em "Ir às Compras" (ou "2. Compras") para iniciar com foco total, filtros grandes e lixeira em cada item.',
       instructions: [
-        'Acima dos itens, toque nos botões grandes de categoria ("Toque em uma categoria para filtrar:" / "Filtrar por categoria:") para exibir somente aquele corredor.',
+        'Acima dos itens, toque nos botões grandes de categoria para exibir somente aquele corredor.',
         'Cada botão mostra o ícone colorido e a quantidade de itens da categoria. Toque em "Limpar" ou "Ver todas" para voltar a exibir a lista completa.',
         'Use os botões de status (como ocultar já comprados) para focar somente no que ainda falta colocar no carrinho.',
-        'Mudou de ideia na gôndola? Você pode apagar qualquer item tocando no ícone da lixeira ou adicionar novos usando "+ Adicionar" e os cards de categoria.'
+        'Mudou de ideia na gôndola? Apague qualquer item tocando no ícone da lixeira ou adicione novos usando o botão "+" em tela cheia.'
       ],
       tip: 'No Modo Supermercado, a barra inferior fixa mostra em tempo real o total acumulado no carrinho e quanto ainda resta do seu limite.'
     },
@@ -104,107 +107,122 @@ export const FaqGuideModal: React.FC<FaqGuideModalProps> = ({
     },
     {
       number: '5',
-      title: 'Alertas de Limite de Gastos',
-      subtitle: 'Controle financeiro inteligente',
-      icon: AlertTriangle,
-      color: 'bg-orange-500',
-      description: 'O app avisa visualmente e com som quando você estiver perto ou se ultrapassar o teto estipulado.',
+      title: 'Listas Compartilhadas & Proteção',
+      subtitle: 'Compre junto em tempo real com segurança',
+      icon: ShieldCheck,
+      color: 'bg-emerald-600',
+      description: 'Compartilhe listas com família ou amigos via código ou QR Code com atualizações e notificações sonoras em tempo real.',
       instructions: [
-        'Perto do Limite (80% a 99%): surge um banner animado em âmbar informando quanto ainda resta para gastar.',
-        'Limite Ultrapassado (> 100%): banner vermelho em destaque com alerta sonoro duplo mostrando o valor excedido.',
-        'Barra Inferior Reativa: muda para vermelho pulsante com aviso "Ultrapassou!" para visibilidade imediata.',
-        'Previsão no Teclado: antes de confirmar um preço, o teclado já avisa se aquele produto fará a compra passar do limite.'
+        'Dentro de uma lista, toque em "Compartilhar" para gerar o código ou enviar convite pelo WhatsApp.',
+        'Se outra pessoa já adicionou um item na lista compartilhada, você recebe um alerta com som e pode escolher se quer somar mais unidades.',
+        'Segurança na exclusão: em listas compartilhadas, somente quem criou a lista pode apagá-la. Se outro participante tentar excluir, um alerta informa na tela.',
+        'Você também pode ativar notificações na tela de bloqueio para receber alertas e avisos importantes mesmo com o app em segundo plano.'
       ],
-      tip: 'Se ainda não definiu um limite, toque em "Ajustar Limite" ou no banner de orçamento a qualquer momento.'
+      tip: 'Os avisos gerais enviados pelo administrador aparecem em tempo real na tela e também na notificação do sistema quando permitido.'
     },
     {
       number: '6',
-      title: 'Finalizar no Caixa & Histórico',
-      subtitle: 'Conferência e economia registrada',
-      icon: CheckCircle2,
-      color: 'bg-emerald-600',
-      description: 'Feche sua compra no caixa e mantenha todas as compras organizadas no Histórico para consultar ou reutilizar.',
+      title: 'Histórico com Variação & Gráficos',
+      subtitle: 'Acompanhe gastos por Semana, Mês ou Ano',
+      icon: BarChart3,
+      color: 'bg-indigo-500',
+      description: 'Feche sua compra no caixa e acompanhe facilmente se você gastou mais ou menos ao longo do tempo.',
       instructions: [
-        'Ao passar no caixa, toque em "Finalizar Compra".',
-        'Confira o total somado pelo app e informe o valor real pago no cupom fiscal.',
-        'Celebre a conclusão com confetes e som de confirmação!',
-        'Sua compra fica salva na aba "Histórico" com data, itens e preços para você consultar ou repetir depois.'
+        'Ao passar no caixa, toque em "Finalizar Compra", confira o total e informe o valor real pago no cupom.',
+        'Na aba "Histórico", veja o gráfico de evolução e filtre rapidamente por Semana, Mês ou Ano.',
+        'Compare a variação percentual entre períodos de forma clara e fácil de entender.',
+        'Toque em "Reutilizar Lista" em qualquer compra antiga para criar uma nova lista igual em 1 segundo.'
       ],
-      tip: 'No Histórico, toque em "Reutilizar Lista" para gerar uma nova lista idêntica em 1 segundo.'
+      tip: 'Todas as compras finalizadas ficam salvas no aparelho e sincronizadas com a sua conta.'
     },
     {
       number: '7',
-      title: 'Personalizar, Tamanho das Letras & Redefinir',
-      subtitle: 'Deixe o app do seu jeito no Perfil',
+      title: 'Meu Perfil & Configurações Separados',
+      subtitle: 'Mais organização para personalizar o app',
       icon: SlidersHorizontal,
       color: 'bg-purple-500',
-      description: 'Na aba Perfil você ajusta o visual, o tamanho dos textos para uma leitura confortável, backups e pode redefinir todos os dados quando quiser.',
+      description: 'Agora Meu Perfil e Configurações ficam em telas separadas (com abas rápidas no topo) para deixar tudo mais simples e organizado.',
       instructions: [
-        'Tamanho das Letras: em Perfil → "Tamanho das Letras", escolha entre Pequeno, Padrão, Grande ou Extra. A prévia atualiza na hora e a escolha é aplicada e salva automaticamente em todo o app.',
-        'Modo Claro/Escuro: alterne pelo ícone de Sol/Lua no topo (celular) ou logo abaixo do logo MERCADOPRO (no computador), ou escolha no Perfil.',
-        'Apresentação Animada: toque em "Rever Apresentação Animada" para assistir novamente à abertura com todos os itens flutuantes visíveis na tela.',
-        'Redefinir Tudo: em Perfil → Backup, toque em "Redefinir Aplicativo e Apagar Tudo". Uma janela de confirmação perguntará se você realmente deseja apagar perfil, listas, histórico, favoritos e produtos personalizados.'
+        'Meu Perfil: altere nome, foto ou avatar animado, confira dados da sua conta e troque a senha. Ao sair da conta, todos os dados são limpos e volta sempre para a tela de login.',
+        'Modo Claro/Escuro: o app abre sempre no modo claro por padrão. Se você escolher o modo escuro, ele fica salvo até você mudar novamente.',
+        'Configurações: ajuste Tamanho das Letras (Pequeno, Padrão, Grande ou Extra), temas de som, notificações na tela de bloqueio, alertas de orçamento e backup (JSON).',
+        'Modo Offline: após entrar uma vez com internet, o app funciona com ou sem sinal — tudo salva no aparelho e sobe sozinho quando a internet voltar.'
       ],
-      tip: 'Antes de redefinir tudo, você pode salvar um arquivo de segurança clicando em "Baixar Backup Completo (JSON)".'
+      tip: 'Antes de redefinir tudo ou limpar dados, você pode baixar um arquivo de segurança em Configurações → Backup.'
+    },
+    {
+      number: '8',
+      title: 'Funciona Com ou Sem Internet',
+      subtitle: 'Tecnologia PWA offline reforçada',
+      icon: WifiOff,
+      color: 'bg-amber-600',
+      description: 'O MercadoPro guarda os arquivos do app e suas listas diretamente no aparelho para você nunca ficar na mão dentro do supermercado.',
+      instructions: [
+        'Após abrir e entrar na sua conta uma vez com internet, você pode usar listas, preços, Modo Supermercado e histórico mesmo sem sinal 4G/Wi-Fi.',
+        'Um aviso discreto no topo indica quando você está sem internet e confirma quando a conexão volta.',
+        'Todas as alterações feitas offline são sincronizadas automaticamente com a nuvem assim que o sinal retornar.',
+        'Apenas criar conta nova ou fazer o primeiro login exige conexão com a internet.'
+      ],
+      tip: 'Para abrir ainda mais rápido e usar como aplicativo nativo, instale o MercadoPro na tela inicial do seu celular.'
     }
   ];
 
   const faqs = [
     {
+      q: 'Como funciona o botão "+" quando tenho mais de uma lista aberta?',
+      a: 'O botão "+" abre a tela cheia de adicionar produtos. Se você tiver duas ou mais listas abertas ao mesmo tempo, aparece o seletor "Adicionar em qual lista?" logo no topo para você escolher exatamente em qual lista deseja salvar o produto.'
+    },
+    {
+      q: 'Onde vejo todas as minhas listas na tela inicial?',
+      a: 'Quando houver mais de uma lista em andamento, a tela "Início" exibe automaticamente todas elas organizadas em grade com progresso, valor previsto e botões rápidos para "Abrir Lista" ou "Ir às Compras".'
+    },
+    {
+      q: 'O app avisa se alguém já adicionou o mesmo produto?',
+      a: 'Sim! Se você tentar colocar um item que já está na lista, o app avisa na tela e pergunta se deseja somar mais unidades (e quantas). Se a lista for compartilhada, aparece um alerta com som avisando que outra pessoa já adicionou esse item.'
+    },
+    {
+      q: 'Por que não consigo apagar uma lista compartilhada?',
+      a: 'Por segurança, somente quem criou a lista compartilhada pode apagá-la por completo. Se você for participante e tentar excluir, o app exibe um alerta explicando que apenas o criador tem essa permissão.'
+    },
+    {
+      q: 'O aplicativo funciona com ou sem internet (offline)?',
+      a: 'Sim! Após entrar na sua conta uma vez com internet, o app salva os arquivos, listas, preços, favoritos e histórico no aparelho. Você pode usar normalmente no supermercado sem sinal; tudo sincroniza automaticamente quando a internet voltar. Apenas o primeiro login ou criação de conta exige conexão.'
+    },
+    {
+      q: 'O app abre no modo claro ou escuro por padrão?',
+      a: 'Por padrão o MercadoPro abre sempre no modo claro. Se você mudar para o modo escuro (pelo ícone de Sol/Lua ou em Configurações), essa preferência fica salva e permanece assim até você alterar novamente.'
+    },
+    {
+      q: 'Onde ficaram as Configurações depois que foram separadas do Perfil?',
+      a: 'Em "Meu Perfil" ficam nome, foto/avatar, conta e senha. Em "Configurações" (acessível pelo botão no topo do Perfil ou no menu lateral do computador) ficam tema claro/escuro, tamanho das letras, sons, notificações, ajuda/FAQ e backup.'
+    },
+    {
+      q: 'Como acompanhar meus gastos por semana, mês ou ano?',
+      a: 'Abra a aba "Histórico". Lá você encontra gráficos completos da evolução dos seus gastos com botões para filtrar por Semana, Mês ou Ano e ver facilmente a variação de quanto foi gasto.'
+    },
+    {
+      q: 'O que acontece quando eu saio da conta (deslogar)?',
+      a: 'Para sua privacidade e organização, ao sair da conta todos os dados locais da sessão ficam limpos e o app volta sempre direto para a tela de login (com a aba "Criar Conta" separada se quiser cadastrar outro usuário). As 10 primeiras contas são totalmente grátis!'
+    },
+    {
+      q: 'Como funcionam os avisos do administrador e notificações?',
+      a: 'Avisos gerais do administrador aparecem em tempo real dentro do app (mesmo antes do login) e, quando você permite notificações no aparelho, também chegam com alerta na tela de bloqueio enquanto o app estiver aberto ou em segundo plano.'
+    },
+    {
       q: 'Como volto rapidamente para a tela inicial do app?',
       a: 'Basta clicar ou tocar no nome/logo "MERCADOPRO" no topo da tela (no celular) ou no topo da barra lateral (no computador). Ele sempre leva você de volta para a tela "Início".'
     },
     {
-      q: 'Como funcionam os filtros de categoria em Listas e no Modo Supermercado?',
-      a: 'Acima dos itens há botões grandes e destacados com o rótulo "Toque em uma categoria para filtrar:" (ou "Filtrar por categoria:"). Cada botão mostra o ícone colorido e quantos itens existem naquela categoria. Toque em uma categoria para filtrar e use "Limpar" ou "Ver todas" para mostrar a lista completa novamente.'
-    },
-    {
       q: 'Como aumento ou diminuo o tamanho das letras do aplicativo?',
-      a: 'Vá até a aba "Perfil" e encontre a seção "Tamanho das Letras". Escolha entre Pequeno, Padrão, Grande ou Extra. Você verá uma prévia na mesma hora, e a mudança é aplicada imediatamente em todas as telas e salva automaticamente.'
+      a: 'Abra "Configurações" e encontre a seção "Tamanho das Letras". Escolha entre Pequeno, Padrão, Grande ou Extra com prévia na hora e salvamento automático.'
     },
     {
-      q: 'Por que aparecem só algumas categorias de favoritos primeiro?',
-      a: 'Para ficar mais prático e rápido, o app exibe logo de cara os seus Favoritos e apenas as categorias que já possuem itens favoritados. Se quiser ver todas as categorias para adicionar novos produtos ou favoritos, toque em "Ver todas".'
-    },
-    {
-      q: 'Como faço para favoritar ou adicionar itens pelos cards de categoria?',
-      a: 'Em "Produtos", em "Minhas Listas" ou no "Modo Supermercado", toque em um card compacto de categoria para expandir a lista de itens. Dali você pode tocar na estrelinha (⭐) para favoritar ou tocar no item para adicioná-lo com 1 toque.'
-    },
-    {
-      q: 'O app deixa adicionar o mesmo produto repetido na lista?',
-      a: 'Não. Para manter sua lista limpa e sem duplicidades, se você tentar adicionar um produto que já está na lista, o app mostra o aviso "Esse produto já está na lista!" e oferece a opção de somar a quantidade ao item existente.'
-    },
-    {
-      q: 'Por que o teclado próprio do app aparece sempre que coloco um valor?',
-      a: 'Sempre que você informa um preço ou limite de gastos (inclusive na hora de criar uma lista), o MercadoPro abre seu teclado numérico na própria tela. Assim, o teclado virtual do aparelho não cobre a visão nem atrapalha o preenchimento.'
-    },
-    {
-      q: 'Qual a diferença entre Modo Lista e Modo Supermercado?',
-      a: 'É um fluxo simples em 2 etapas: primeiro você cria e monta sua lista com calma no Modo Lista (Etapa 1). Depois, quando chegar ao supermercado, toca em "Entrar no Modo Supermercado" / "2. Compras" (Etapa 2) para marcar itens, inserir preços, filtrar corredores e apagar itens que não quiser levar.'
-    },
-    {
-      q: 'Como funciona o botão "Redefinir Aplicativo e Apagar Tudo" no Perfil?',
-      a: 'Ele limpa todos os dados salvos no aparelho: nome, e-mail, foto/avatar do perfil, todas as listas, histórico de compras, favoritos e produtos personalizados. Por segurança, ao clicar ele abre uma janela pedindo sua confirmação antes de apagar qualquer informação.'
-    },
-    {
-      q: 'Onde encontro o botão Guia & FAQ e o botão de tema no computador?',
-      a: 'No computador (PC), os botões "Guia & FAQ" e de alternar entre Modo Claro/Escuro ficam organizados logo abaixo do logo "MERCADOPRO" na barra lateral esquerda. No celular, eles ficam no cabeçalho superior.'
+      q: 'Como funciona o teclado próprio de valores?',
+      a: 'Sempre que você informa um preço ou limite de gastos, o MercadoPro abre seu teclado numérico na própria tela. Assim, o teclado virtual do celular não cobre os botões nem esconde o total da compra.'
     },
     {
       q: 'Como rever a apresentação animada de entrada?',
-      a: 'Você pode clicar em "Rever Apresentação Inicial" no rodapé deste guia ou em "Rever Apresentação Animada" dentro da aba "Perfil", onde todos os itens flutuantes ficam visíveis na tela.'
-    },
-    {
-      q: 'O aplicativo funciona sem sinal de internet (offline)?',
-      a: 'Sim! O MercadoPro foi feito com tecnologia PWA offline-first. Você pode usar dentro de supermercados sem sinal 4G/Wi-Fi que todos os itens, preços, favoritos e contas continuam funcionando e salvos no seu aparelho.'
-    },
-    {
-      q: 'Como compartilho minha lista com meu parceiro(a) ou família?',
-      a: 'Dentro do detalhe da lista, toque em "Compartilhar". Você pode enviar um convite pelo WhatsApp ou passar o código da lista para combinar as compras juntos.'
-    },
-    {
-      q: 'Como defino ou altero o limite de gastos de uma compra?',
-      a: 'Você pode definir o limite ao criar a lista ou alterá-lo depois no Modo Supermercado e no Detalhe da Lista tocando em "Ajustar Limite" ou no banner de orçamento. O teclado numérico do app abrirá para você digitar o novo valor em reais.'
+      a: 'Você pode clicar em "Rever Apresentação Inicial" no rodapé deste guia ou dentro de "Configurações", onde todos os itens flutuantes aparecem novamente.'
     }
   ];
 
@@ -213,7 +231,7 @@ export const FaqGuideModal: React.FC<FaqGuideModalProps> = ({
 
   return (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-[140] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div 

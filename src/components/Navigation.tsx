@@ -197,6 +197,7 @@ export const Navigation: React.FC<NavigationProps> = ({
 
         {/* Quick Add Floating Button on Desktop */}
         <button
+          data-tour="quick-add-btn"
           onClick={onQuickAdd}
           className="w-full mb-6 py-3 px-4 rounded-2xl bg-gradient-to-r from-[#16A36A] to-[#21B77A] text-white font-bold text-sm shadow-md shadow-[#16A36A]/20 hover:brightness-105 active:scale-98 transition flex items-center justify-center gap-2"
         >
@@ -339,6 +340,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       {/* Floating Action Button (FAB) for Mobile Quick Add */}
       <div className="md:hidden fixed bottom-20 right-4 z-40">
         <button
+          data-tour="quick-add-btn"
           onClick={onQuickAdd}
           aria-label="Adicionar Produto Rapidamente"
           className="w-14 h-14 rounded-full bg-gradient-to-tr from-[#16A36A] to-[#21B77A] text-white flex items-center justify-center shadow-xl shadow-[#16A36A]/40 active:scale-90 transition border-2 border-white dark:border-[#1D2521]"
