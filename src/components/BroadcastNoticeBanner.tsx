@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { Megaphone, Sparkles, AlertTriangle, Info, Check, X } from 'lucide-react';
+import { Megaphone, Sparkles, AlertTriangle, Info, Check, X, BellRing } from 'lucide-react';
 import { BroadcastMessage, BroadcastType } from '../types';
+import {
+  getNotificationPermission,
+  requestNotificationPermission,
+} from '../services/notifications';
 
 interface BroadcastNoticeBannerProps {
   message: BroadcastMessage | null;
@@ -14,32 +18,27 @@ const STYLE_BY_TYPE: Record<
   {
     label: string;
     gradient: string;
-    badge: string;
     icon: React.ElementType;
   }
 > = {
   info: {
     label: 'Aviso do MercadoPro',
     gradient: 'from-blue-600 to-sky-500',
-    badge: 'bg-blue-50 text-blue-700',
     icon: Info,
   },
   feature: {
     label: 'Novidade no App',
     gradient: 'from-[#16A36A] to-emerald-500',
-    badge: 'bg-emerald-50 text-[#16A36A]',
     icon: Sparkles,
   },
   warning: {
     label: 'Aviso Importante',
     gradient: 'from-amber-500 to-orange-500',
-    badge: 'bg-amber-50 text-amber-700',
     icon: AlertTriangle,
   },
   urgent: {
     label: 'Comunicado Urgente',
     gradient: 'from-[#E05252] to-rose-600',
-    badge: 'bg-red-50 text-[#E05252]',
     icon: Megaphone,
   },
 };
@@ -48,6 +47,8 @@ export const BroadcastNoticeBanner: React.FC<BroadcastNoticeBannerProps> = ({
   message,
   onDismiss,
 }) => {
+  const [notifPerm, setNotifPerm] = useState(() => getNotificationPermission());
+
   if (typeof document === 'undefined') return null;
 
   return createPortal(
@@ -61,7 +62,7 @@ export const BroadcastNoticeBanner: React.FC<BroadcastNoticeBannerProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[175] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+            className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
             onClick={() => onDismiss(message.id)}
           >
             <motion.div
@@ -101,6 +102,20 @@ export const BroadcastNoticeBanner: React.FC<BroadcastNoticeBannerProps> = ({
                 <p className="text-sm text-gray-700 dark:text-gray-200 leading-relaxed whitespace-pre-wrap">
                   {message.message}
                 </p>
+
+                {notifPerm === 'default' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const next = await requestNotificationPermission();
+                      setNotifPerm(next);
+                    }}
+                    className="w-full py-2.5 px-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-[#16A36A]/35 text-[#16A36A] dark:text-[#21B77A] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#16A36A]/15 transition cursor-pointer"
+                  >
+                    <BellRing className="w-4 h-4" />
+                    <span>Ativar alertas com som na tela bloqueada</span>
+                  </button>
+                )}
 
                 <div className="flex items-center justify-between gap-3 pt-2 border-t border-gray-100 dark:border-gray-800">
                   <span className="text-[11px] font-semibold text-gray-400">

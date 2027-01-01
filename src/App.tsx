@@ -54,6 +54,8 @@ import {
   subscribeBroadcasts,
   getDismissedBroadcastIds,
   dismissBroadcastId,
+  getNotifiedBroadcastIds,
+  markBroadcastNotified,
 } from './services/broadcasts';
 import { QuickAddDrawer } from './components/QuickAddDrawer';
 import { CreateListModal } from './components/CreateListModal';
@@ -400,51 +402,54 @@ export default function App() {
         sharedListsRef.current = [];
         seenActivityIdsRef.current.clear();
         hasLoadedSharedOnceRef.current = false;
-        seenBroadcastIdsRef.current.clear();
-        hasLoadedBroadcastsOnceRef.current = false;
         lastSummaryJsonRef.current = '';
-        setActiveBroadcast(null);
       }
     });
     return unsubscribe;
   }, []);
 
-  // Real-time global announcements from Admin BJC (all logged-in users)
+  // Real-time global announcements from Admin BJC (runs ALWAYS — logged in or logged out, foreground or screen locked)
   useEffect(() => {
-    if (!firebaseUser) return;
     const unsubscribe = subscribeBroadcasts(messages => {
       const dismissed = new Set(getDismissedBroadcastIds());
+      const notified = new Set(getNotifiedBroadcastIds());
       const activeList = messages.filter(m => m && m.active && !dismissed.has(m.id));
       const latest = activeList[0] || null;
 
-      if (!hasLoadedBroadcastsOnceRef.current) {
-        hasLoadedBroadcastsOnceRef.current = true;
-        messages.forEach(m => {
-          if (m?.id) seenBroadcastIdsRef.current.add(m.id);
-        });
-        if (latest) {
-          setActiveBroadcast(latest);
-        }
+      if (!latest) {
+        setActiveBroadcast(null);
         return;
       }
 
-      if (latest && !seenBroadcastIdsRef.current.has(latest.id)) {
-        seenBroadcastIdsRef.current.add(latest.id);
-        setActiveBroadcast(latest);
+      const isNewToSession = !seenBroadcastIdsRef.current.has(latest.id);
+      seenBroadcastIdsRef.current.add(latest.id);
+      setActiveBroadcast(latest);
+
+      // Fire native OS lock-screen notification + sound once per device per broadcast
+      if (!notified.has(latest.id)) {
+        markBroadcastNotified(latest.id);
         soundService.playPartnerEventSound('add_item');
-        if (isAppHiddenOrBackground() && userRef.current.notificationsEnabled) {
-          showSystemNotification({
-            title: latest.title,
-            body: latest.message,
-            tag: `broadcast-${latest.id}`,
-          }).catch(() => {});
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          try {
+            navigator.vibrate([240, 100, 240, 100, 320]);
+          } catch {
+            // Ignore vibrate restriction
+          }
         }
-      } else if (!latest) {
-        setActiveBroadcast(null);
+        showSystemNotification({
+          title: latest.title,
+          body: latest.message,
+          tag: `broadcast-${latest.id}`,
+          requireInteraction: true,
+        }).catch(() => {});
+      } else if (hasLoadedBroadcastsOnceRef.current && isNewToSession) {
+        soundService.playPartnerEventSound('add_item');
       }
+
+      hasLoadedBroadcastsOnceRef.current = true;
     });
     return unsubscribe;
-  }, [firebaseUser]);
+  }, []);
 
   // Privacy-safe session & list-count summary sync (no item names or prices ever sent)
   useEffect(() => {
@@ -800,9 +805,6 @@ export default function App() {
     setIsQrScannerOpen(false);
     setActiveTab('dashboard');
     setSyncState('synced');
-    setActiveBroadcast(null);
-    seenBroadcastIdsRef.current.clear();
-    hasLoadedBroadcastsOnceRef.current = false;
     lastSummaryJsonRef.current = '';
     setHasDismissedAuth(false);
     setAuthSessionKey(k => k + 1);
@@ -1620,6 +1622,15 @@ export default function App() {
 
         {!showStartupIntro && <FloatingInstallMascot />}
 
+        {/* REAL-TIME ADMIN BROADCASTS EVEN WHEN LOGGED OUT */}
+        <BroadcastNoticeBanner
+          message={!showStartupIntro ? activeBroadcast : null}
+          onDismiss={id => {
+            dismissBroadcastId(id);
+            setActiveBroadcast(null);
+          }}
+        />
+
         {showStartupIntro && (
           <AppStartupIntro
             userName={user.name}
@@ -1701,6 +1712,15 @@ export default function App() {
           onOpenList={listId => {
             setIsSupermarketMode(false);
             navigateToTab('lists', listId);
+          }}
+        />
+
+        {/* REAL-TIME ADMIN BROADCASTS IN SUPERMARKET MODE */}
+        <BroadcastNoticeBanner
+          message={activeBroadcast}
+          onDismiss={id => {
+            dismissBroadcastId(id);
+            setActiveBroadcast(null);
           }}
         />
 

@@ -1,5 +1,5 @@
 // MercadoPro Service Worker — Background & Lock-Screen Notifications
-const CACHE_NAME = 'mercadopro-assets-v1';
+const CACHE_NAME = 'mercadopro-assets-v2';
 const ICON_ASSETS = [
   '/icon.svg',
   '/manifest.json',
@@ -56,6 +56,7 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const isBroadcast = String(payload.tag || '').startsWith('broadcast-');
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
@@ -64,8 +65,9 @@ self.addEventListener('push', (event) => {
       tag: payload.tag,
       renotify: true,
       silent: false,
-      requireInteraction: false,
-      vibrate: [180, 90, 180, 90, 260],
+      requireInteraction: isBroadcast,
+      timestamp: Date.now(),
+      vibrate: isBroadcast ? [240, 100, 240, 100, 320] : [180, 90, 180, 90, 260],
       data: {
         listId: payload.listId,
         url: '/',

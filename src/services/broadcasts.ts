@@ -15,6 +15,7 @@ import { isAdminEmail } from './auth';
 import { BroadcastMessage, BroadcastType } from '../types';
 
 const DISMISSED_KEY = 'mercadopro_dismissed_broadcasts';
+const NOTIFIED_KEY = 'mercadopro_notified_broadcasts';
 
 export function getDismissedBroadcastIds(): string[] {
   try {
@@ -33,6 +34,29 @@ export function dismissBroadcastId(id: string): void {
     if (!current.includes(id)) {
       const next = [id, ...current].slice(0, 60);
       localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getNotifiedBroadcastIds(): string[] {
+  try {
+    const raw = localStorage.getItem(NOTIFIED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markBroadcastNotified(id: string): void {
+  try {
+    const current = getNotifiedBroadcastIds();
+    if (!current.includes(id)) {
+      const next = [id, ...current].slice(0, 60);
+      localStorage.setItem(NOTIFIED_KEY, JSON.stringify(next));
     }
   } catch {
     // Ignore storage quota errors

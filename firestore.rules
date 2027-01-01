@@ -190,9 +190,9 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid;
     }
 
-    // Avisos e notificações globais em tempo real (Admin envia, todos os usuários logados leem)
+    // Avisos e notificações globais em tempo real (Admin envia, todos os usuários recebem mesmo sem login)
     match /broadcasts/{broadcastId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if true;
       allow create, update: if isAdmin()
         && isValidId(broadcastId)
         && isValidBroadcast(broadcastId, request.resource.data);
