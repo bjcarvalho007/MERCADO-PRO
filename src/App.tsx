@@ -9,6 +9,7 @@ import {
   showSystemNotification,
   subscribeNotificationNavigation,
   isAppHiddenOrBackground,
+  warmOfflineCache,
 } from './services/notifications';
 import { testFirestoreConnection } from './services/firebase';
 import { subscribeAuthState, logoutUser, syncClaimDisplayName, isValidRealEmail, isAdminEmail, detectDeviceLabel } from './services/auth';
@@ -290,6 +291,10 @@ export default function App() {
   useEffect(() => {
     const handleOnline = () => {
       recomputeSyncState();
+      warmOfflineCache();
+      if (handledUidRef.current) {
+        lastSummaryJsonRef.current = '';
+      }
     };
     const handleOffline = () => {
       setSyncState('offline');
@@ -407,9 +412,17 @@ export default function App() {
     }
   }, [recomputeSyncState]);
 
-  // Listen to Firebase Auth state changes
+  // Listen to Firebase Auth state changes (with safety timeout when offline)
   useEffect(() => {
+    let resolved = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!resolved) {
+        setAuthReady(true);
+      }
+    }, 3000);
     const unsubscribe = subscribeAuthState(fbUser => {
+      resolved = true;
+      window.clearTimeout(fallbackTimer);
       setFirebaseUser(fbUser);
       setAuthReady(true);
       if (!fbUser) {
@@ -421,7 +434,10 @@ export default function App() {
         lastSummaryJsonRef.current = '';
       }
     });
-    return unsubscribe;
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, []);
 
   // Real-time global announcements from Admin BJC (runs ALWAYS — logged in or logged out, foreground or screen locked)
@@ -520,6 +536,13 @@ export default function App() {
     hasLoadedSharedOnceRef.current = false;
     seenActivityIdsRef.current.clear();
 
+    // Seed refs from localStorage so offline/partial snapshots never wipe cached lists
+    const cachedLists = storageService.getLists();
+    if (cachedLists.length > 0 && privateListsRef.current.length === 0 && sharedListsRef.current.length === 0) {
+      privateListsRef.current = cachedLists.filter(l => !l.isShared);
+      sharedListsRef.current = cachedLists.filter(l => l.isShared);
+    }
+
     const unsubscribe = subscribeToUserRealtimeData(uid, {
       onProfile: (profile, hasPendingWrites) => {
         pendingFlagsRef.current.profile = hasPendingWrites;
@@ -567,12 +590,22 @@ export default function App() {
       },
       onPrivateLists: (privateData, hasPendingWrites) => {
         pendingFlagsRef.current.private = hasPendingWrites;
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+        if (isOffline && privateData.length === 0 && privateListsRef.current.length > 0) {
+          recomputeSyncState();
+          return;
+        }
         privateListsRef.current = privateData;
         mergeAndApplyLists();
         recomputeSyncState();
       },
       onSharedLists: (sharedData, hasPendingWrites) => {
         pendingFlagsRef.current.shared = hasPendingWrites;
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+        if (isOffline && sharedData.length === 0 && sharedListsRef.current.length > 0) {
+          recomputeSyncState();
+          return;
+        }
 
         if (!hasLoadedSharedOnceRef.current) {
           sharedData.forEach(list => {
@@ -625,6 +658,11 @@ export default function App() {
       },
       onHistory: (historyData, hasPendingWrites) => {
         pendingFlagsRef.current.history = hasPendingWrites;
+        const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+        if (isOffline && historyData.length === 0 && storageService.getHistory().length > 0) {
+          recomputeSyncState();
+          return;
+        }
         setHistory(historyData);
         storageService.saveHistory(historyData);
         recomputeSyncState();
@@ -1647,6 +1685,7 @@ export default function App() {
   if (!firebaseUser) {
     return (
       <div className="min-h-screen w-full bg-gradient-to-br from-[#0F241B] via-[#123325] to-[#16A36A] flex flex-col items-center justify-center p-4">
+        <OfflineIndicator />
         <AuthGateModal
           key={`auth-gate-${authSessionKey}`}
           isOpen={!showStartupIntro}
@@ -1683,6 +1722,7 @@ export default function App() {
     const freshList = lists.find(l => l.id === supermarketList.id) || supermarketList;
     return (
       <>
+        <OfflineIndicator />
         <SupermarketModeView
           list={freshList}
           onExit={() => setIsSupermarketMode(false)}

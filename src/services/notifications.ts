@@ -19,6 +19,33 @@ export function getNotificationPermission(): NotificationPermissionState {
   return Notification.permission as NotificationPermissionState;
 }
 
+export async function warmOfflineCache(): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  if (!navigator.onLine) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const worker = reg.active || navigator.serviceWorker.controller;
+    if (!worker) return;
+
+    const urls = new Set<string>(['/', '/index.html', '/manifest.json']);
+    document.querySelectorAll('script[src]').forEach(el => {
+      const src = el.getAttribute('src');
+      if (src) urls.add(src);
+    });
+    document.querySelectorAll('link[rel="stylesheet"][href], link[rel="modulepreload"][href], link[rel="icon"][href]').forEach(el => {
+      const href = el.getAttribute('href');
+      if (href) urls.add(href);
+    });
+
+    worker.postMessage({
+      type: 'WARM_OFFLINE_CACHE',
+      urls: Array.from(urls),
+    });
+  } catch {
+    // Ignore cache warm errors
+  }
+}
+
 export function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return Promise.resolve(null);
@@ -27,6 +54,12 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
     swRegistrationPromise = navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
       .then((reg) => {
+        // Warm offline cache once page assets finish loading
+        if (document.readyState === 'complete') {
+          warmOfflineCache();
+        } else {
+          window.addEventListener('load', () => warmOfflineCache(), { once: true });
+        }
         return reg;
       })
       .catch(() => {

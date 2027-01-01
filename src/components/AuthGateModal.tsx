@@ -18,7 +18,9 @@ import {
   Mail,
   ArrowLeft,
   KeyRound,
+  WifiOff,
 } from 'lucide-react';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 import {
   checkUsernameAvailability,
   isValidRealEmail,
@@ -48,6 +50,7 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   onDismiss,
   onAuthenticated,
 }) => {
+  const isOnline = useOnlineStatus();
   const [mode, setMode] = useState<'register' | 'login' | 'forgot'>(initialMode);
   const [usernameInput, setUsernameInput] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
@@ -266,6 +269,16 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Offline notice when signing in or creating an account without internet */}
+        {!isOnline && (
+          <div className="mx-6 mt-4 flex items-start gap-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-3.5 py-2.5 text-amber-800 dark:text-amber-200">
+            <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <p className="text-[11px] sm:text-xs font-semibold leading-snug">
+              Sem internet agora. Conecte-se apenas para entrar ou criar sua conta pela primeira vez — depois o app funciona totalmente offline!
+            </p>
+          </div>
+        )}
 
         {/* Tabs (hidden during Forgot Password view) */}
         {mode !== 'forgot' && (
