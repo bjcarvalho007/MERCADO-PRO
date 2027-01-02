@@ -57,6 +57,7 @@ import { DashboardView } from './components/DashboardView';
 import { ListsView } from './components/ListsView';
 import { ListDetailView } from './components/ListDetailView';
 import { ProductsCatalogView } from './components/ProductsCatalogView';
+import { ContactsView } from './components/ContactsView';
 import { HistoryView } from './components/HistoryView';
 import { ProfileView } from './components/ProfileView';
 import { SettingsView } from './components/SettingsView';
@@ -100,10 +101,11 @@ const TAB_ORDER: Record<NavTab, number> = {
   dashboard: 0,
   lists: 1,
   catalog: 2,
-  history: 3,
-  profile: 4,
-  settings: 5,
-  admin: 6,
+  contacts: 3,
+  history: 4,
+  profile: 5,
+  settings: 6,
+  admin: 7,
 };
 
 const pageTransitionVariants = {
@@ -2023,6 +2025,7 @@ export default function App() {
           onQuickAdd={handleTriggerQuickAdd}
           syncState={syncState}
           activeListCount={lists.filter(l => l.status === 'active').length}
+          contactsCount={savedContacts.length}
           currentTheme={user.theme as ThemeMode}
           onToggleTheme={handleToggleTheme}
           onOpenFaq={() => setIsFaqOpen(true)}
@@ -2106,6 +2109,24 @@ export default function App() {
                 />
               )}
 
+              {activeTab === 'contacts' && (
+                <ContactsView
+                  contacts={savedContacts}
+                  onSaveContact={handleSaveContact}
+                  onDeleteContact={handleDeleteContact}
+                  lists={lists}
+                  currentUserId={firebaseUser?.uid}
+                  currentUser={user}
+                  onCreateNewList={() => setIsCreateListOpen(true)}
+                  onShareListPrepared={prepared => {
+                    handleUpdateList(prepared.id, {
+                      isShared: true,
+                      inviteCode: prepared.inviteCode,
+                    });
+                  }}
+                />
+              )}
+
               {activeTab === 'history' && (
                 <HistoryView
                   history={history}
@@ -2145,10 +2166,8 @@ export default function App() {
                     }
                   }}
                   isAdmin={isAdminEmail(firebaseUser?.email)}
-                  contacts={savedContacts}
-                  onSaveContact={handleSaveContact}
-                  onDeleteContact={handleDeleteContact}
-                  currentUserId={firebaseUser?.uid}
+                  contactsCount={savedContacts.length}
+                  onOpenContacts={() => navigateToTab('contacts', null)}
                   onOpenAdmin={() => navigateToTab('admin', null)}
                 />
               )}

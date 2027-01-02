@@ -18,6 +18,7 @@ import {
   HelpCircle,
   CheckCircle2,
   PlusCircle,
+  Users,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { NavTab } from './Navigation';
@@ -94,11 +95,22 @@ const TOUR_STEPS: TourStep[] = [
     id: 'nav-lists',
     selector: '[data-tour="nav-lists"]',
     tab: 'lists',
-    title: 'Listas, Compartilhamento & Modo Compras',
+    title: 'Listas, @usuario & Modo Compras',
     description:
-      'Monte tudo em "1. Editar Lista" e no mercado abra "2. Compras" com filtros grandes e botão de lixeira. Em listas compartilhadas, apenas quem criou pode apagar a lista inteira.',
+      'Monte tudo em "1. Editar Lista", convide direto pelo @usuario (ou QR Code) e no mercado abra "2. Compras" com filtros grandes. Em listas compartilhadas, apenas quem criou pode apagar a lista inteira.',
     actionHint: 'Gerencie suas listas e compras aqui',
     icon: ListChecks,
+    padding: 6,
+  },
+  {
+    id: 'nav-contacts',
+    selector: '[data-tour="nav-contacts"]',
+    tab: 'contacts',
+    title: 'Amigos & Família por Parentesco',
+    description:
+      'Agora Amigos & Família fica na barra principal! Salve esposa, marido, namorada(o), filhos, pais, avós, amigos ou outro vínculo personalizado e convide qualquer um para suas listas com 1 toque.',
+    actionHint: 'Organize seus contatos e parentescos aqui',
+    icon: Users,
     padding: 6,
   },
   {

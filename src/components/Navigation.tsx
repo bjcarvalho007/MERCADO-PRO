@@ -13,12 +13,13 @@ import {
   ShoppingBag,
   HelpCircle,
   ShieldCheck,
-  Settings
+  Settings,
+  Users
 } from 'lucide-react';
 import { SyncState } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type NavTab = 'dashboard' | 'lists' | 'catalog' | 'history' | 'profile' | 'settings' | 'admin';
+export type NavTab = 'dashboard' | 'lists' | 'catalog' | 'contacts' | 'history' | 'profile' | 'settings' | 'admin';
 
 interface NavigationProps {
   activeTab: NavTab;
@@ -26,6 +27,7 @@ interface NavigationProps {
   onQuickAdd: () => void;
   syncState: SyncState;
   activeListCount: number;
+  contactsCount?: number;
   currentTheme?: 'light' | 'dark' | 'system';
   onToggleTheme?: () => void;
   onOpenFaq?: () => void;
@@ -38,22 +40,30 @@ export const Navigation: React.FC<NavigationProps> = ({
   onQuickAdd,
   syncState,
   activeListCount,
+  contactsCount = 0,
   currentTheme = 'light',
   onToggleTheme,
   onOpenFaq,
   isAdmin = false,
 }) => {
-  const navItems = [
-    { id: 'dashboard' as NavTab, label: 'Início', icon: Home },
-    { id: 'lists' as NavTab, label: 'Minhas Listas', icon: ListChecks, badge: activeListCount },
-    { id: 'catalog' as NavTab, label: 'Produtos', icon: BookOpen },
-    { id: 'history' as NavTab, label: 'Histórico', icon: History },
-    { id: 'profile' as NavTab, label: 'Perfil', icon: User },
+  const navItems: {
+    id: NavTab;
+    label: string;
+    mobileLabel: string;
+    icon: React.ElementType;
+    badge?: number;
+  }[] = [
+    { id: 'dashboard', label: 'Início', mobileLabel: 'Início', icon: Home },
+    { id: 'lists', label: 'Minhas Listas', mobileLabel: 'Listas', icon: ListChecks, badge: activeListCount },
+    { id: 'catalog', label: 'Produtos', mobileLabel: 'Produtos', icon: BookOpen },
+    { id: 'contacts', label: 'Amigos & Família', mobileLabel: 'Amigos', icon: Users, badge: contactsCount },
+    { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
+    { id: 'profile', label: 'Perfil', mobileLabel: 'Perfil', icon: User },
   ];
 
   const desktopNavItems = [
     ...navItems,
-    { id: 'settings' as NavTab, label: 'Configurações', icon: Settings },
+    { id: 'settings' as NavTab, label: 'Configurações', mobileLabel: 'Config.', icon: Settings, badge: undefined },
   ];
 
   return (
@@ -290,10 +300,10 @@ export const Navigation: React.FC<NavigationProps> = ({
         </div>
       </aside>
 
-      {/* Mobile Bottom Navigation Bar (Optimized 5-Tab native app layout with safe-area) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#1D2521]/95 backdrop-blur-md border-t border-gray-200/80 dark:border-gray-800/80 px-2 pt-1 pb-safe shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
-        <div className="grid grid-cols-5 items-center relative max-w-md mx-auto">
-          {navItems.map((item, idx) => {
+      {/* Mobile Bottom Navigation Bar (Optimized 6-Tab native app layout with safe-area) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#1D2521]/95 backdrop-blur-md border-t border-gray-200/80 dark:border-gray-800/80 px-1 pt-1 pb-safe shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
+        <div className="grid grid-cols-6 items-center relative max-w-md mx-auto">
+          {navItems.map(item => {
             const Icon = item.icon;
             const isActive =
               activeTab === item.id || (item.id === 'profile' && activeTab === 'settings');
@@ -303,7 +313,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 data-tour={`nav-${item.id}`}
                 onClick={() => onTabChange(item.id)}
                 whileTap={{ scale: 0.9 }}
-                className={`relative flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-colors ${
+                className={`relative flex flex-col items-center justify-center py-1.5 px-0.5 rounded-xl transition-colors ${
                   isActive
                     ? 'text-[#16A36A] dark:text-[#21B77A]'
                     : 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300'
@@ -313,7 +323,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   <motion.span
                     layoutId="mobileActiveNavBar"
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute -top-1 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-full bg-[#16A36A]"
+                    className="absolute -top-1 left-1/2 -translate-x-1/2 w-7 h-[3px] rounded-full bg-[#16A36A]"
                   />
                 )}
                 <motion.div
@@ -323,13 +333,13 @@ export const Navigation: React.FC<NavigationProps> = ({
                 >
                   <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.5]' : 'stroke-2'}`} />
                   {item.badge !== undefined && item.badge > 0 && (
-                    <span className="absolute -top-1 -right-2.5 min-w-[16px] h-4 px-1 text-[9px] font-black rounded-full bg-[#16A36A] text-white flex items-center justify-center shadow-xs">
+                    <span className="absolute -top-1 -right-2 min-w-[15px] h-3.5 px-1 text-[8.5px] font-black rounded-full bg-[#16A36A] text-white flex items-center justify-center shadow-xs">
                       {item.badge}
                     </span>
                   )}
                 </motion.div>
-                <span className={`text-[10px] mt-1 font-semibold leading-tight text-center break-words w-full px-0.5 ${isActive ? 'font-bold' : ''}`}>
-                  {item.label === 'Minhas Listas' ? 'Listas' : item.label}
+                <span className={`text-[9.5px] sm:text-[10px] tracking-tight mt-1 font-semibold leading-tight text-center whitespace-nowrap truncate max-w-full ${isActive ? 'font-bold' : ''}`}>
+                  {item.mobileLabel}
                 </span>
               </motion.button>
             );

@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { UserProfile, SyncState, SavedContact } from '../types';
+import { UserProfile, SyncState } from '../types';
 import { soundService } from '../services/audio';
 import { UserAvatar } from './UserAvatar';
 import { ChangePasswordCard } from './ChangePasswordCard';
-import { ContactsSection } from './ContactsSection';
 import { PRESET_AVATARS } from '../data/avatars';
 import { compressProfileImage, formatBytes } from '../utils/imageCompress';
 import {
@@ -26,6 +25,7 @@ import {
   X,
   Loader2,
   ChevronRight,
+  Users,
 } from 'lucide-react';
 
 interface ProfileViewProps {
@@ -41,10 +41,8 @@ interface ProfileViewProps {
   onForceSync?: () => void;
   isAdmin?: boolean;
   onOpenAdmin?: () => void;
-  contacts?: SavedContact[];
-  onSaveContact?: (contact: SavedContact) => void;
-  onDeleteContact?: (contactId: string) => void;
-  currentUserId?: string;
+  contactsCount?: number;
+  onOpenContacts?: () => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -60,10 +58,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onForceSync,
   isAdmin = false,
   onOpenAdmin,
-  contacts = [],
-  onSaveContact,
-  onDeleteContact,
-  currentUserId,
+  contactsCount = 0,
+  onOpenContacts,
 }) => {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -528,15 +524,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </form>
       </div>
 
-      {/* Friends & Family Contacts Section */}
-      {onSaveContact && onDeleteContact && (
-        <ContactsSection
-          contacts={contacts}
-          onSaveContact={onSaveContact}
-          onDeleteContact={onDeleteContact}
-          currentUserId={currentUserId}
-          currentUsername={user.username}
-        />
+      {/* Quick Link to Amigos & Família main tab */}
+      {onOpenContacts && (
+        <button
+          type="button"
+          onClick={onOpenContacts}
+          className="w-full bg-white dark:bg-[#1D2521] border border-gray-100 dark:border-gray-800 hover:border-[#16A36A]/45 rounded-3xl p-4 shadow-xs flex items-center justify-between gap-3 transition active:scale-[0.99] cursor-pointer text-left"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#16A36A]/15 text-[#16A36A] flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold text-sm text-gray-900 dark:text-white">
+                  Amigos & Família
+                </span>
+                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#16A36A]/12 text-[#16A36A]">
+                  {contactsCount}
+                </span>
+              </div>
+              <span className="text-xs text-gray-500 dark:text-gray-400 block truncate">
+                Acesse na barra principal para organizar parentescos e convidar com 1 toque
+              </span>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-gray-400 shrink-0" />
+        </button>
       )}
 
       {/* Security: Password, Email Bind/Change & Account Deletion */}

@@ -22,7 +22,8 @@ import {
   Filter,
   BarChart3,
   ShieldCheck,
-  WifiOff
+  WifiOff,
+  Users
 } from 'lucide-react';
 import { soundService } from '../services/audio';
 
@@ -107,21 +108,36 @@ export const FaqGuideModal: React.FC<FaqGuideModalProps> = ({
     },
     {
       number: '5',
-      title: 'Listas Compartilhadas & Proteção',
-      subtitle: 'Compre junto em tempo real com segurança',
+      title: 'Listas Compartilhadas & Convite por @usuario',
+      subtitle: 'Convide direto sem precisar ler QR Code',
       icon: ShieldCheck,
       color: 'bg-emerald-600',
-      description: 'Compartilhe listas com família ou amigos via código ou QR Code com atualizações e notificações sonoras em tempo real.',
+      description: 'Compartilhe listas em tempo real digitando o @usuario da pessoa, escolhendo um contato salvo ou usando código/QR Code.',
       instructions: [
-        'Dentro de uma lista, toque em "Compartilhar" para gerar o código ou enviar convite pelo WhatsApp.',
-        'Se outra pessoa já adicionou um item na lista compartilhada, você recebe um alerta com som e pode escolher se quer somar mais unidades.',
-        'Segurança na exclusão: em listas compartilhadas, somente quem criou a lista pode apagá-la. Se outro participante tentar excluir, um alerta informa na tela.',
-        'Você também pode ativar notificações na tela de bloqueio para receber alertas e avisos importantes mesmo com o app em segundo plano.'
+        'Dentro de uma lista, toque em "Compartilhar" e digite o @usuario (ex: @maria) para enviar o convite direto no app.',
+        'Quem recebe o convite vê um alerta na hora na tela e entra na lista com 1 toque — sem precisar escanear QR Code.',
+        'Após convidar alguém novo, você já pode tocar em "Salvar como amigo ou familiar" para guardar o parentesco.',
+        'Se outra pessoa já adicionou um item na lista compartilhada, você recebe alerta com som. E somente quem criou a lista pode apagá-la inteira.'
       ],
-      tip: 'Os avisos gerais enviados pelo administrador aparecem em tempo real na tela e também na notificação do sistema quando permitido.'
+      tip: 'Os avisos gerais enviados pelo administrador também chegam em tempo real na tela e nas notificações do sistema quando permitido.'
     },
     {
       number: '6',
+      title: 'Amigos & Família por Parentesco',
+      subtitle: 'Aba principal para sua rede de compras',
+      icon: Users,
+      color: 'bg-rose-500',
+      description: 'A aba "Amigos & Família" agora fica direto na barra principal do app para você organizar quem divide as compras com você.',
+      instructions: [
+        'Toque em "Amigos" (no celular) ou "Amigos & Família" (no computador) para abrir o ambiente completo com resumo por grupo.',
+        'Toque em "+ Adicionar Contato", busque pelo @usuario e escolha o parentesco ou relação: Casal (esposa, marido, namorada(o), noiva(o)), Família (mãe, pai, filho(a), irmão(ã), avós, netos, tios, primos, sobrinhos, sogros, cunhados, nora, genro, padrasto, madrasta, enteado(a)), Amigos (amigo(a), melhor amigo(a), colega de casa/trabalho, vizinho(a)) ou Outro personalizado.',
+        'Use a busca e os filtros por grupo para encontrar qualquer contato rapidamente.',
+        'Toque em "Convidar" em qualquer contato salvo para enviar um convite direto (se houver várias listas abertas, você escolhe em qual convidar).'
+      ],
+      tip: 'Nos convites recebidos e na lista de participantes, o app mostra automaticamente a etiqueta de parentesco de quem já estiver salvo.'
+    },
+    {
+      number: '7',
       title: 'Histórico com Variação & Gráficos',
       subtitle: 'Acompanhe gastos por Semana, Mês ou Ano',
       icon: BarChart3,
@@ -136,14 +152,14 @@ export const FaqGuideModal: React.FC<FaqGuideModalProps> = ({
       tip: 'Todas as compras finalizadas ficam salvas no aparelho e sincronizadas com a sua conta.'
     },
     {
-      number: '7',
+      number: '8',
       title: 'Meu Perfil & Configurações Separados',
       subtitle: 'Mais organização para personalizar o app',
       icon: SlidersHorizontal,
       color: 'bg-purple-500',
       description: 'Agora Meu Perfil e Configurações ficam em telas separadas (com abas rápidas no topo) para deixar tudo mais simples e organizado.',
       instructions: [
-        'Meu Perfil: altere nome, foto ou avatar animado, confira dados da sua conta e troque a senha. Ao sair da conta, todos os dados são limpos e volta sempre para a tela de login.',
+        'Meu Perfil: altere nome, foto ou avatar animado, confira dados da sua conta, atalho rápido para Amigos & Família e troca de senha. Ao sair da conta, todos os dados são limpos e volta sempre para a tela de login.',
         'Modo Claro/Escuro: o app abre sempre no modo claro por padrão. Se você escolher o modo escuro, ele fica salvo até você mudar novamente.',
         'Configurações: ajuste Tamanho das Letras (Pequeno, Padrão, Grande ou Extra), temas de som, notificações na tela de bloqueio, alertas de orçamento e backup (JSON).',
         'Modo Offline: após entrar uma vez com internet, o app funciona com ou sem sinal — tudo salva no aparelho e sobe sozinho quando a internet voltar.'
@@ -151,23 +167,35 @@ export const FaqGuideModal: React.FC<FaqGuideModalProps> = ({
       tip: 'Antes de redefinir tudo ou limpar dados, você pode baixar um arquivo de segurança em Configurações → Backup.'
     },
     {
-      number: '8',
+      number: '9',
       title: 'Funciona Com ou Sem Internet',
       subtitle: 'Tecnologia PWA offline reforçada',
       icon: WifiOff,
       color: 'bg-amber-600',
-      description: 'O MercadoPro guarda os arquivos do app e suas listas diretamente no aparelho para você nunca ficar na mão dentro do supermercado.',
+      description: 'O MercadoPro guarda os arquivos do app, listas e contatos diretamente no aparelho para você nunca ficar na mão dentro do supermercado.',
       instructions: [
-        'Após abrir e entrar na sua conta uma vez com internet, você pode usar listas, preços, Modo Supermercado e histórico mesmo sem sinal 4G/Wi-Fi.',
+        'Após abrir e entrar na sua conta uma vez com internet, você pode usar listas, preços, Amigos & Família, Modo Supermercado e histórico mesmo sem sinal 4G/Wi-Fi.',
         'Um aviso discreto no topo indica quando você está sem internet e confirma quando a conexão volta.',
         'Todas as alterações feitas offline são sincronizadas automaticamente com a nuvem assim que o sinal retornar.',
-        'Apenas criar conta nova ou fazer o primeiro login exige conexão com a internet.'
+        'Apenas criar conta nova, fazer o primeiro login ou buscar/enviar convite pelo @usuario exige conexão com a internet.'
       ],
       tip: 'Para abrir ainda mais rápido e usar como aplicativo nativo, instale o MercadoPro na tela inicial do seu celular.'
     }
   ];
 
   const faqs = [
+    {
+      q: 'Onde encontro e organizo meus Amigos & Família?',
+      a: 'A seção "Amigos & Família" fica direto na barra principal do aplicativo (aba "Amigos" no celular e "Amigos & Família" no menu lateral do computador). Lá você vê o resumo por grupo, busca contatos, filtra por Casal, Família, Amigos ou Outros e convida para listas com 1 toque.'
+    },
+    {
+      q: 'Quais parentescos e relações posso definir ao salvar um contato?',
+      a: 'Você pode escolher entre Casal (esposa, marido, namorada, namorado, noiva, noivo, companheira, companheiro), Família (mãe, pai, filha, filho, irmã, irmão, avó, avô, neta, neto, tia, tio, prima, primo, sobrinha, sobrinho, sogra, sogro, cunhada, cunhado, nora, genro, madrasta, padrasto, enteada, enteado e outro familiar), Amigos (melhor amigo(a), amigo, amiga, colega de casa, vizinho(a), colega de trabalho) ou Outro com nome personalizado.'
+    },
+    {
+      q: 'Como convidar alguém direto pelo @usuario sem QR Code?',
+      a: 'Abra uma lista compartilhada e toque em "Compartilhar" → digite o @usuario (ex: @maria) → toque em "Enviar". A pessoa recebe o convite na hora dentro do app e entra com 1 toque. Se ela já estiver salva em Amigos & Família, basta tocar no chip dela para convidar!'
+    },
     {
       q: 'Como funciona o botão "+" quando tenho mais de uma lista aberta?',
       a: 'O botão "+" abre a tela cheia de adicionar produtos. Se você tiver duas ou mais listas abertas ao mesmo tempo, aparece o seletor "Adicionar em qual lista?" logo no topo para você escolher exatamente em qual lista deseja salvar o produto.'
