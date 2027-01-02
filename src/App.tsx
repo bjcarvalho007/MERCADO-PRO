@@ -2,8 +2,17 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition, BroadcastMessage, DirectListInvite } from './types';
+import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition, BroadcastMessage, DirectListInvite, SavedContact } from './types';
 import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST, normalizeItemName } from './services/storage';
+import {
+  getLocalContacts,
+  saveLocalContacts,
+  clearLocalContacts,
+  mergeContacts,
+  pushContactToCloud,
+  deleteContactFromCloud,
+  subscribeUserContacts,
+} from './services/contacts';
 import { soundService } from './services/audio';
 import {
   registerServiceWorker,
@@ -187,6 +196,7 @@ export default function App() {
   const [hasDismissedAuth, setHasDismissedAuth] = useState(false);
   const [activeBroadcast, setActiveBroadcast] = useState<BroadcastMessage | null>(null);
   const [incomingInvites, setIncomingInvites] = useState<DirectListInvite[]>([]);
+  const [savedContacts, setSavedContacts] = useState<SavedContact[]>(() => getLocalContacts());
   const seenInviteIdsRef = useRef<Set<string>>(new Set());
   const seenBroadcastIdsRef = useRef<Set<string>>(new Set());
   const hasLoadedBroadcastsOnceRef = useRef(false);
@@ -528,6 +538,49 @@ export default function App() {
     );
     return unsubscribe;
   }, [firebaseUser]);
+
+  // Real-time private contacts sync (offline-first with localStorage)
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const unsubscribe = subscribeUserContacts(firebaseUser.uid, cloudContacts => {
+      setSavedContacts(prev => {
+        const merged = mergeContacts(prev, cloudContacts);
+        saveLocalContacts(merged);
+        return merged;
+      });
+    });
+    return unsubscribe;
+  }, [firebaseUser]);
+
+  const handleSaveContact = useCallback(
+    (contact: SavedContact) => {
+      setSavedContacts(prev => {
+        const next = [contact, ...prev.filter(c => c.id !== contact.id)].sort((a, b) =>
+          a.name.localeCompare(b.name, 'pt-BR')
+        );
+        saveLocalContacts(next);
+        return next;
+      });
+      if (firebaseUser) {
+        pushContactToCloud(firebaseUser.uid, contact);
+      }
+    },
+    [firebaseUser]
+  );
+
+  const handleDeleteContact = useCallback(
+    (contactId: string) => {
+      setSavedContacts(prev => {
+        const next = prev.filter(c => c.id !== contactId);
+        saveLocalContacts(next);
+        return next;
+      });
+      if (firebaseUser) {
+        deleteContactFromCloud(firebaseUser.uid, contactId);
+      }
+    },
+    [firebaseUser]
+  );
 
   const handleAcceptDirectInvite = useCallback(async (invite: DirectListInvite) => {
     if (!firebaseUser) return;
@@ -929,6 +982,8 @@ export default function App() {
     suppressCatalogPushRef.current = true;
     suppressCategoriesPushRef.current = true;
     storageService.resetAllData();
+    clearLocalContacts();
+    setSavedContacts([]);
     saveCustomCategories([]);
     suppressCatalogPushRef.current = false;
     suppressCategoriesPushRef.current = false;
@@ -1910,6 +1965,7 @@ export default function App() {
             invites={incomingInvites}
             onAccept={handleAcceptDirectInvite}
             onDecline={handleDeclineDirectInvite}
+            savedContacts={savedContacts}
           />
         )}
 
@@ -1937,6 +1993,7 @@ export default function App() {
           invites={incomingInvites}
           onAccept={handleAcceptDirectInvite}
           onDecline={handleDeclineDirectInvite}
+          savedContacts={savedContacts}
         />
       )}
 
@@ -2088,6 +2145,10 @@ export default function App() {
                     }
                   }}
                   isAdmin={isAdminEmail(firebaseUser?.email)}
+                  contacts={savedContacts}
+                  onSaveContact={handleSaveContact}
+                  onDeleteContact={handleDeleteContact}
+                  currentUserId={firebaseUser?.uid}
                   onOpenAdmin={() => navigateToTab('admin', null)}
                 />
               )}
@@ -2174,6 +2235,8 @@ export default function App() {
           list={currentList}
           currentUserId={firebaseUser?.uid}
           currentUser={user}
+          savedContacts={savedContacts}
+          onSaveContact={handleSaveContact}
           onOpenScanner={() => setIsQrScannerOpen(true)}
         />
       )}

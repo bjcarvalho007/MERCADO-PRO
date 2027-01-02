@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { UserProfile, SyncState } from '../types';
+import { UserProfile, SyncState, SavedContact } from '../types';
 import { soundService } from '../services/audio';
 import { UserAvatar } from './UserAvatar';
 import { ChangePasswordCard } from './ChangePasswordCard';
+import { ContactsSection } from './ContactsSection';
 import { PRESET_AVATARS } from '../data/avatars';
 import { compressProfileImage, formatBytes } from '../utils/imageCompress';
 import {
@@ -40,6 +41,10 @@ interface ProfileViewProps {
   onForceSync?: () => void;
   isAdmin?: boolean;
   onOpenAdmin?: () => void;
+  contacts?: SavedContact[];
+  onSaveContact?: (contact: SavedContact) => void;
+  onDeleteContact?: (contactId: string) => void;
+  currentUserId?: string;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -55,6 +60,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onForceSync,
   isAdmin = false,
   onOpenAdmin,
+  contacts = [],
+  onSaveContact,
+  onDeleteContact,
+  currentUserId,
 }) => {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -518,6 +527,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </motion.button>
         </form>
       </div>
+
+      {/* Friends & Family Contacts Section */}
+      {onSaveContact && onDeleteContact && (
+        <ContactsSection
+          contacts={contacts}
+          onSaveContact={onSaveContact}
+          onDeleteContact={onDeleteContact}
+          currentUserId={currentUserId}
+          currentUsername={user.username}
+        />
+      )}
 
       {/* Security: Password, Email Bind/Change & Account Deletion */}
       {isCloudAuthenticated && (

@@ -2,19 +2,23 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Check, Loader2, UserPlus, X } from 'lucide-react';
-import { DirectListInvite } from '../types';
+import { DirectListInvite, SavedContact } from '../types';
+import { findSavedContact } from '../services/contacts';
+import { getRelationshipDisplayLabel, getRelationshipOption } from '../data/relationships';
 import { UserAvatar } from './UserAvatar';
 
 interface PendingInvitesBannerProps {
   invites: DirectListInvite[];
   onAccept: (invite: DirectListInvite) => Promise<void>;
   onDecline: (invite: DirectListInvite) => Promise<void>;
+  savedContacts?: SavedContact[];
 }
 
 export const PendingInvitesBanner: React.FC<PendingInvitesBannerProps> = ({
   invites,
   onAccept,
   onDecline,
+  savedContacts = [],
 }) => {
   const [busyAction, setBusyAction] = useState<{ id: string; type: 'accept' | 'decline' } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -22,6 +26,11 @@ export const PendingInvitesBanner: React.FC<PendingInvitesBannerProps> = ({
   if (typeof document === 'undefined' || invites.length === 0) return null;
 
   const current = invites[0];
+  const senderContact = findSavedContact(savedContacts, {
+    uid: current.fromUid,
+    username: current.fromUsername,
+  });
+  const senderRelMeta = senderContact ? getRelationshipOption(senderContact.relationship) : null;
   const isAccepting = busyAction?.id === current.id && busyAction.type === 'accept';
   const isDeclining = busyAction?.id === current.id && busyAction.type === 'decline';
   const isBusy = isAccepting || isDeclining;
@@ -83,14 +92,23 @@ export const PendingInvitesBanner: React.FC<PendingInvitesBannerProps> = ({
                 )}
               </div>
 
-              <p className="text-sm font-extrabold text-gray-900 dark:text-white leading-snug mt-0.5">
-                {current.fromName}
-                {current.fromUsername && (
-                  <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-                    {' '}(@{current.fromUsername})
+              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                <p className="text-sm font-extrabold text-gray-900 dark:text-white leading-snug">
+                  {senderContact ? senderContact.name : current.fromName}
+                  {current.fromUsername && (
+                    <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                      {' '}(@{current.fromUsername})
+                    </span>
+                  )}
+                </p>
+                {senderContact && senderRelMeta && (
+                  <span
+                    className={`text-[9px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${senderRelMeta.badgeClass}`}
+                  >
+                    {getRelationshipDisplayLabel(senderContact)}
                   </span>
                 )}
-              </p>
+              </div>
               <p className="text-xs text-gray-600 dark:text-gray-300 leading-snug mt-0.5">
                 Convidou você para participar da lista{' '}
                 <strong className="text-gray-900 dark:text-white">“{current.listName}”</strong> em tempo real.

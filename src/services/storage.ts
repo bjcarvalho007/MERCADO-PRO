@@ -718,6 +718,7 @@ class StorageService {
         localStorage.removeItem(STORAGE_KEYS.ACTIVITY_LOG);
         localStorage.removeItem(STORAGE_KEYS.SYNC_QUEUE);
         localStorage.removeItem('mercadopro_intro_seen');
+        localStorage.removeItem('mercadopro_saved_contacts');
       }
     } catch {
       // Ignore storage access errors
@@ -736,6 +737,18 @@ class StorageService {
 
   // BACKUP & RESTORE
   public exportBackupJSON(): string {
+    let contacts: unknown[] = [];
+    try {
+      if (typeof window !== 'undefined') {
+        const raw = localStorage.getItem('mercadopro_saved_contacts');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) contacts = parsed;
+        }
+      }
+    } catch {
+      // Ignore
+    }
     const backup = {
       version: '1.0',
       exportedAt: new Date().toISOString(),
@@ -743,6 +756,7 @@ class StorageService {
       lists: this.getLists(),
       history: this.getHistory(),
       catalog: this.getCustomCatalog(),
+      contacts,
     };
     return JSON.stringify(backup, null, 2);
   }
@@ -761,6 +775,9 @@ class StorageService {
       }
       if (parsed.catalog && Array.isArray(parsed.catalog)) {
         this.saveCustomCatalog(parsed.catalog);
+      }
+      if (parsed.contacts && Array.isArray(parsed.contacts) && typeof window !== 'undefined') {
+        localStorage.setItem('mercadopro_saved_contacts', JSON.stringify(parsed.contacts));
       }
       return true;
     } catch {

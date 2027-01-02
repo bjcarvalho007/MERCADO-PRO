@@ -191,4 +191,63 @@ export interface DirectListInvite {
   updatedAt: number;
 }
 
+export type ContactGroup = 'parceiro' | 'familia' | 'amigos' | 'outros';
+
+export type ContactRelationship =
+  | 'esposa'
+  | 'marido'
+  | 'namorada'
+  | 'namorado'
+  | 'noiva'
+  | 'noivo'
+  | 'companheira'
+  | 'companheiro'
+  | 'mae'
+  | 'pai'
+  | 'filha'
+  | 'filho'
+  | 'irma'
+  | 'irmao'
+  | 'avo_f'
+  | 'avo_m'
+  | 'neta'
+  | 'neto'
+  | 'tia'
+  | 'tio'
+  | 'prima'
+  | 'primo'
+  | 'sobrinha'
+  | 'sobrinho'
+  | 'sogra'
+  | 'sogro'
+  | 'cunhada'
+  | 'cunhado'
+  | 'nora'
+  | 'genro'
+  | 'madrasta'
+  | 'padrasto'
+  | 'enteada'
+  | 'enteado'
+  | 'familiar'
+  | 'melhor_amigo'
+  | 'amigo'
+  | 'amiga'
+  | 'colega_casa'
+  | 'vizinho'
+  | 'colega_trabalho'
+  | 'outro';
+
+export interface SavedContact {
+  id: string;
+  uid?: string;
+  username?: string;
+  name: string;
+  avatar?: string;
+  relationship: ContactRelationship;
+  customLabel?: string;
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type SyncState = 'synced' | 'syncing' | 'offline' | 'error';

@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { ShoppingList, ActivityLogItem, UserProfile } from '../types';
+import { ShoppingList, ActivityLogItem, UserProfile, SavedContact } from '../types';
 import { storageService } from '../services/storage';
 import { soundService } from '../services/audio';
 import { sendDirectListInviteByUsername, normalizeInviteUsername } from '../services/cloudSync';
+import { findSavedContact } from '../services/contacts';
+import { getRelationshipDisplayLabel, getRelationshipOption } from '../data/relationships';
 import { UserAvatar } from './UserAvatar';
+import { SaveContactModal, SaveContactDraft } from './SaveContactModal';
 import {
   Users,
   Copy,
@@ -26,6 +29,7 @@ import {
   AtSign,
   Loader2,
   AlertCircle,
+  BookmarkPlus,
 } from 'lucide-react';
 
 interface ShareListModalProps {
@@ -34,6 +38,8 @@ interface ShareListModalProps {
   list: ShoppingList;
   currentUserId?: string;
   currentUser?: UserProfile;
+  savedContacts?: SavedContact[];
+  onSaveContact?: (contact: SavedContact) => void;
   onOpenScanner?: () => void;
 }
 
@@ -71,6 +77,8 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
   list,
   currentUserId,
   currentUser,
+  savedContacts = [],
+  onSaveContact,
   onOpenScanner,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
@@ -81,6 +89,14 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [inviteFeedback, setInviteFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [sentToUsernames, setSentToUsernames] = useState<string[]>([]);
+  const [lastInvitedAccount, setLastInvitedAccount] = useState<{
+    uid: string;
+    username: string;
+    displayName: string;
+  } | null>(null);
+  const [contactModalDraft, setContactModalDraft] = useState<SaveContactDraft | null>(null);
+  const [editingSavedContact, setEditingSavedContact] = useState<SavedContact | null>(null);
+  const [isContactModalOpen, setIsContactModalOpen] = useState(false);
   const qrContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -88,6 +104,10 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
       setTargetUsername('');
       setInviteFeedback(null);
       setIsSendingInvite(false);
+      setLastInvitedAccount(null);
+      setIsContactModalOpen(false);
+      setContactModalDraft(null);
+      setEditingSavedContact(null);
     }
   }, [isOpen]);
 
@@ -209,8 +229,7 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
     }
   };
 
-  const handleSendDirectInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const sendInviteTo = async (rawHandle: string) => {
     if (!currentUserId || !currentUser) {
       setInviteFeedback({
         type: 'err',
@@ -218,7 +237,7 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
       });
       return;
     }
-    const clean = normalizeInviteUsername(targetUsername);
+    const clean = normalizeInviteUsername(rawHandle);
     if (!clean) {
       setInviteFeedback({ type: 'err', text: 'Digite o @usuario da pessoa (ex: @maria).' });
       return;
@@ -226,6 +245,7 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
 
     setIsSendingInvite(true);
     setInviteFeedback(null);
+    setLastInvitedAccount(null);
     try {
       const { target } = await sendDirectListInviteByUsername(
         list,
@@ -236,6 +256,7 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
       soundService.playSuccessSound();
       setTargetUsername('');
       setSentToUsernames(prev => (prev.includes(target.username) ? prev : [target.username, ...prev]));
+      setLastInvitedAccount(target);
       setInviteFeedback({
         type: 'ok',
         text: `Convite enviado para @${target.username} (${target.displayName})! Assim que abrir o app, aparece para aceitar na hora.`,
@@ -250,6 +271,26 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
       setIsSendingInvite(false);
     }
   };
+
+  const handleSendDirectInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await sendInviteTo(targetUsername);
+  };
+
+  const memberIds = Array.isArray(list.memberIds) ? list.memberIds : [];
+  const invitableContacts = savedContacts.filter(c => {
+    if (!c.username) return false;
+    if (c.uid && memberIds.includes(c.uid)) return false;
+    return true;
+  });
+  const isLastInvitedAlreadySaved = lastInvitedAccount
+    ? Boolean(
+        findSavedContact(savedContacts, {
+          uid: lastInvitedAccount.uid,
+          username: lastInvitedAccount.username,
+        })
+      )
+    : false;
 
   return createPortal(
     <div
@@ -378,18 +419,86 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
 
                 {inviteFeedback && (
                   <div
-                    className={`flex items-start gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold leading-snug ${
+                    className={`rounded-xl px-3 py-2 text-[11px] font-semibold leading-snug space-y-2 ${
                       inviteFeedback.type === 'ok'
                         ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800/60'
                         : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900/50'
                     }`}
                   >
-                    {inviteFeedback.type === 'ok' ? (
-                      <Check className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#16A36A]" />
-                    ) : (
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#E05252]" />
+                    <div className="flex items-start gap-2">
+                      {inviteFeedback.type === 'ok' ? (
+                        <Check className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#16A36A]" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#E05252]" />
+                      )}
+                      <span>{inviteFeedback.text}</span>
+                    </div>
+
+                    {onSaveContact && lastInvitedAccount && !isLastInvitedAlreadySaved && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSavedContact(null);
+                          setContactModalDraft({
+                            uid: lastInvitedAccount.uid,
+                            username: lastInvitedAccount.username,
+                            name: lastInvitedAccount.displayName,
+                            relationship: 'esposa',
+                          });
+                          setIsContactModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16A36A] hover:bg-[#128958] text-white text-[11px] font-bold transition active:scale-95 cursor-pointer"
+                      >
+                        <BookmarkPlus className="w-3.5 h-3.5" />
+                        <span>Salvar @{lastInvitedAccount.username} como amigo ou familiar</span>
+                      </button>
                     )}
-                    <span>{inviteFeedback.text}</span>
+                  </div>
+                )}
+
+                {invitableContacts.length > 0 && (
+                  <div className="pt-1 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
+                      Amigos & Família salvos — toque para convidar
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {invitableContacts.map(contact => {
+                        const relMeta = getRelationshipOption(contact.relationship);
+                        const relLabel = getRelationshipDisplayLabel(contact);
+                        const alreadySent = contact.username
+                          ? sentToUsernames.includes(contact.username)
+                          : false;
+                        return (
+                          <button
+                            key={contact.id}
+                            type="button"
+                            disabled={isSendingInvite || alreadySent}
+                            onClick={() => contact.username && sendInviteTo(contact.username)}
+                            className={`inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 rounded-full border text-left transition active:scale-95 cursor-pointer disabled:opacity-60 ${
+                              alreadySent
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-[#16A36A]'
+                                : 'bg-gray-50 dark:bg-gray-800/70 border-gray-200 dark:border-gray-700 hover:border-[#16A36A] text-gray-800 dark:text-gray-100'
+                            }`}
+                          >
+                            <UserAvatar
+                              avatar={contact.avatar || 'avatar_cart'}
+                              name={contact.name}
+                              size="xs"
+                              animated={false}
+                            />
+                            <span className="text-[11px] font-bold truncate max-w-[110px]">
+                              {contact.name}
+                            </span>
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${relMeta.badgeClass}`}
+                            >
+                              {relLabel}
+                            </span>
+                            {alreadySent && <Check className="w-3 h-3 text-[#16A36A] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -407,7 +516,7 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
                   </div>
                 )}
 
-                {!inviteFeedback && sentToUsernames.length === 0 && (
+                {!inviteFeedback && sentToUsernames.length === 0 && invitableContacts.length === 0 && (
                   <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
                     A pessoa recebe o convite na hora dentro do app e entra com 1 toque — sem precisar ler QR Code!
                   </p>
@@ -542,6 +651,12 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
                 <div className="space-y-2">
                   {list.members.map(member => {
                     const isMe = currentUserId && member.id === currentUserId;
+                    const savedMatch = !isMe
+                      ? findSavedContact(savedContacts, { uid: member.id, name: member.name })
+                      : undefined;
+                    const relMeta = savedMatch
+                      ? getRelationshipOption(savedMatch.relationship)
+                      : null;
                     return (
                       <div
                         key={member.id}
@@ -555,17 +670,60 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
                             animated={false}
                           />
                           <div className="min-w-0">
-                            <span className="font-bold text-xs sm:text-sm text-gray-800 dark:text-gray-200 block truncate">
-                              {member.name} {isMe ? '(Você)' : ''}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-xs sm:text-sm text-gray-800 dark:text-gray-200 truncate">
+                                {member.name} {isMe ? '(Você)' : ''}
+                              </span>
+                              {savedMatch && relMeta && (
+                                <span
+                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border shrink-0 ${relMeta.badgeClass}`}
+                                >
+                                  {getRelationshipDisplayLabel(savedMatch)}
+                                </span>
+                              )}
+                            </div>
                             <span className="text-[10px] text-gray-400 block">
                               {member.role === 'owner' ? 'Criador da lista' : 'Editor em tempo real'}
                             </span>
                           </div>
                         </div>
-                        <span className="text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full shrink-0">
-                          Ao vivo
-                        </span>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {!isMe && onSaveContact && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (savedMatch) {
+                                  setEditingSavedContact(savedMatch);
+                                  setContactModalDraft(null);
+                                } else {
+                                  setEditingSavedContact(null);
+                                  setContactModalDraft({
+                                    uid: member.id !== 'usr_me' ? member.id : undefined,
+                                    name: member.name,
+                                    avatar: member.avatar,
+                                    relationship: 'amigo',
+                                  });
+                                }
+                                setIsContactModalOpen(true);
+                              }}
+                              title={savedMatch ? 'Alterar parentesco/relação' : 'Salvar como amigo ou familiar'}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-[#1D2521] border border-gray-200 dark:border-gray-700 hover:border-[#16A36A] text-[10px] font-bold text-gray-600 dark:text-gray-300 hover:text-[#16A36A] transition cursor-pointer"
+                            >
+                              {savedMatch ? (
+                                <Edit3 className="w-3 h-3" />
+                              ) : (
+                                <>
+                                  <BookmarkPlus className="w-3 h-3" />
+                                  <span>Salvar</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          <span className="text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full">
+                            Ao vivo
+                          </span>
+                        </div>
                       </div>
                     );
                   })}
@@ -637,6 +795,24 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
           )}
         </div>
       </div>
+
+      {onSaveContact && (
+        <SaveContactModal
+          isOpen={isContactModalOpen}
+          onClose={() => {
+            setIsContactModalOpen(false);
+            setEditingSavedContact(null);
+            setContactModalDraft(null);
+          }}
+          onSave={saved => {
+            onSaveContact(saved);
+          }}
+          initialContact={editingSavedContact}
+          draft={contactModalDraft}
+          currentUserId={currentUserId}
+          currentUsername={currentUser?.username}
+        />
+      )}
     </div>,
     document.body
   );

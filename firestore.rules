@@ -145,6 +145,20 @@ service cloud.firestore {
         && data.updatedAt is number;
     }
 
+    function isValidContact(contactId, data) {
+      return data.id == contactId
+        && isValidId(contactId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.relationship is string && data.relationship.size() >= 1 && data.relationship.size() <= 32
+        && (!('uid' in data) || (data.uid is string && data.uid.size() <= 128))
+        && (!('username' in data) || isValidUsername(data.username))
+        && (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 140000))
+        && (!('customLabel' in data) || (data.customLabel is string && data.customLabel.size() <= 40))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 120))
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
     // Reserva atômica de nomes de usuário únicos
     match /usernames/{username} {
       allow get: if isValidUsername(username) || isAdmin();
@@ -284,6 +298,16 @@ service cloud.firestore {
           && docId == 'catalogPrefs'
           && isValidCatalogPrefs(request.resource.data);
         allow delete: if (isOwner(userId) && docId == 'catalogPrefs') || isAdmin();
+      }
+
+      // Contatos salvos (amigos e família): SOMENTE o dono pode ler/escrever
+      match /contacts/{contactId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(contactId);
+        allow create, update: if isOwner(userId)
+          && isValidId(contactId)
+          && isValidContact(contactId, request.resource.data);
+        allow delete: if (isOwner(userId) && isValidId(contactId)) || isAdmin();
       }
     }
 
