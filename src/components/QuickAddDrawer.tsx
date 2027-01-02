@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { ListItem, UnitType, CatalogItem, ShoppingList } from '../types';
 import { CATEGORIES, getCategoryById } from '../data/categories';
 import { UNIT_LIST } from '../data/units';
@@ -82,8 +83,14 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
 
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const activeListOptions =
-    availableLists && availableLists.length > 0 ? availableLists : [];
+  const activeListOptions = useMemo(
+    () => (availableLists ? availableLists.filter(l => l.status === 'active') : []),
+    [availableLists]
+  );
+  const activeListIdsKey = useMemo(
+    () => activeListOptions.map(l => l.id).join('|'),
+    [activeListOptions]
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -97,23 +104,25 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
       setCatalogItems([...storageService.getCustomCatalog()]);
     });
     return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, listId]);
 
-  // Keep selectedTargetListId valid if lists change while open
+  // Keep selectedTargetListId valid if lists change while open (keyed by primitive IDs to avoid loops)
   useEffect(() => {
+    if (!isOpen) return;
     if (
       activeListOptions.length > 0 &&
       !activeListOptions.some(l => l.id === selectedTargetListId)
     ) {
       setSelectedTargetListId(activeListOptions[0].id);
     }
-  }, [activeListOptions, selectedTargetListId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, activeListIdsKey, selectedTargetListId]);
 
   // Lock background scroll & close on Escape
   useEffect(() => {
     if (!isOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !duplicateWarning) {
         onClose();
@@ -121,7 +130,7 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prev;
+      unlockScroll();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [isOpen, duplicateWarning, onClose]);

@@ -60,8 +60,8 @@ export const BroadcastNoticeBanner: React.FC<BroadcastNoticeBannerProps> = ({
           <motion.div
             key={message.id}
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            animate={{ opacity: 1, pointerEvents: 'auto' }}
+            exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: 0.14 } }}
             className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
             onClick={() => onDismiss(message.id)}
           >

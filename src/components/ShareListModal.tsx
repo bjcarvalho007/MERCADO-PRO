@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { QRCodeSVG } from 'qrcode.react';
 import { ShoppingList, ActivityLogItem, UserProfile, SavedContact } from '../types';
 import { storageService } from '../services/storage';
@@ -113,15 +114,14 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
 
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener('keydown', handleKey);
     };
   }, [isOpen, onClose]);

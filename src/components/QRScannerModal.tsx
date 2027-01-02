@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import jsQR from 'jsqr';
 import { soundService } from '../services/audio';
 import { normalizeInviteCode } from '../services/cloudSync';
@@ -107,8 +108,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
       return;
     }
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -192,7 +192,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
     return () => {
       cancelled = true;
       stopCamera();
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener('keydown', onKey);
     };
   }, [isOpen, onClose, stopCamera, handleDetectedRaw]);

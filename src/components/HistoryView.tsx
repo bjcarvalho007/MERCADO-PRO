@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
+import { formatDateBR } from '../utils/dateFormat';
 import { ShoppingHistoryRecord, ShoppingList, ListItem } from '../types';
 import {
   Calendar,
@@ -128,14 +130,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   useEffect(() => {
     if (!selectedResolved) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setSelectedRecordId(null);
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener('keydown', onKey);
     };
   }, [selectedResolved]);
@@ -313,7 +314,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     <span className="text-xs font-semibold text-gray-400 flex items-center gap-1">
                       <Calendar className="w-3.5 h-3.5" />
-                      {record.date}
+                      {formatDateBR(record.date)}
                     </span>
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-[#16A36A] px-2.5 py-0.5 rounded-full">
                       <CheckCircle2 className="w-3 h-3" />
@@ -399,7 +400,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       <ConfirmModal
         isOpen={!!recordToDelete}
         title="Apagar Registro do Histórico?"
-        description={`Deseja realmente apagar o registro da compra "${recordToDelete?.name}" realizada em ${recordToDelete?.date}? Os dados desta compra serão removidos permanentemente.`}
+        description={`Deseja realmente apagar o registro da compra "${recordToDelete?.name}" realizada em ${formatDateBR(recordToDelete?.date)}? Os dados desta compra serão removidos permanentemente.`}
         confirmText="Sim, Apagar"
         cancelText="Cancelar"
         isDestructive={true}
@@ -432,7 +433,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold text-[#16A36A] flex items-center gap-1">
                       <Calendar className="w-3.5 h-3.5" />
-                      {selectedResolved.record.date}
+                      {formatDateBR(selectedResolved.record.date)}
                     </span>
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold text-white bg-[#16A36A] px-2 py-0.5 rounded-full">
                       <CheckCircle2 className="w-3 h-3" />

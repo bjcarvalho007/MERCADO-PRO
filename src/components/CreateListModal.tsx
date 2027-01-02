@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatDateBR } from '../utils/dateFormat';
 import { ShoppingList } from '../types';
 import { X, Plus, Calendar, DollarSign, Users, Sparkles, HelpCircle } from 'lucide-react';
 import { CurrencyInput, parseCurrencyInput, formatCurrencyValue } from './CurrencyInput';
@@ -161,8 +162,13 @@ export const CreateListModal: React.FC<CreateListModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
-                Data Prevista
+              <label className="block text-xs font-semibold text-gray-700 dark:text-gray-300 mb-1.5 flex items-center justify-between gap-2">
+                <span>Data Prevista</span>
+                {date && (
+                  <span className="text-[11px] font-bold text-[#16A36A] tabular-nums">
+                    {formatDateBR(date)}
+                  </span>
+                )}
               </label>
               <input
                 type="date"

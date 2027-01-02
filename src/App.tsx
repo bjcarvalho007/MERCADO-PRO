@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { motion } from 'motion/react';
+import { resetBodyScrollLock } from './utils/scrollLock';
 import { User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition, BroadcastMessage, DirectListInvite, SavedContact } from './types';
@@ -186,6 +187,34 @@ export default function App() {
   // Firebase Auth & Cloud Sync State
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+
+  // Safety: never leave body scroll/pointer events locked when switching tabs or resuming app
+  useEffect(() => {
+    const ensureInteractive = () => {
+      document.body.style.pointerEvents = '';
+    };
+    window.addEventListener('pageshow', ensureInteractive);
+    return () => window.removeEventListener('pageshow', ensureInteractive);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    document.body.style.pointerEvents = '';
+  }, [activeTab, selectedListId]);
+
+  useEffect(() => {
+    if (!showStartupIntro) {
+      document.body.style.pointerEvents = '';
+    }
+  }, [showStartupIntro]);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      resetBodyScrollLock();
+    }
+  }, [firebaseUser]);
 
   useEffect(() => {
     if (activeTab === 'admin' && !isAdminEmail(firebaseUser?.email)) {
@@ -1190,7 +1219,7 @@ export default function App() {
 
   // Find currently selected list (only active lists can receive new products via +)
   const currentList = selectedListId ? lists.find(l => l.id === selectedListId) : null;
-  const activeLists = lists.filter(l => l.status === 'active');
+  const activeLists = useMemo(() => lists.filter(l => l.status === 'active'), [lists]);
   const targetListForQuickAdd = (isSupermarketMode && supermarketList)
     ? (activeLists.find(l => l.id === supermarketList.id) || (supermarketList.status === 'active' ? supermarketList : null))
     : ((currentList && currentList.status === 'active' ? currentList : null) || activeLists[0] || null);
@@ -2046,21 +2075,14 @@ export default function App() {
 
         {/* Dynamic View Container (proper mobile bottom padding so content never hides behind navigation/FAB) */}
         <main className="w-full px-3.5 sm:px-6 lg:px-8 pt-3.5 sm:pt-6 pb-28 md:pb-12 flex-1 overflow-x-clip">
-          <AnimatePresence mode="wait" custom={navDirection}>
-            <motion.div
-              key={activeTab === 'lists' && currentList ? `list-detail-${currentList.id}` : activeTab}
-              custom={navDirection}
-              variants={pageTransitionVariants}
-              initial="initial"
-              animate="animate"
-              exit="exit"
-              onAnimationStart={definition => {
-                if (definition === 'animate' && typeof window !== 'undefined') {
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }
-              }}
-              className="w-full will-change-transform"
-            >
+          <motion.div
+            key={activeTab === 'lists' && currentList ? `list-detail-${currentList.id}` : activeTab}
+            custom={navDirection}
+            variants={pageTransitionVariants}
+            initial="initial"
+            animate="animate"
+            className="w-full will-change-transform"
+          >
               {activeTab === 'dashboard' && (
                 <DashboardView
                   user={user}
@@ -2222,8 +2244,7 @@ export default function App() {
               {activeTab === 'admin' && isAdminEmail(firebaseUser?.email) && (
                 <AdminDashboardView adminEmail={firebaseUser?.email || undefined} />
               )}
-            </motion.div>
-          </AnimatePresence>
+          </motion.div>
         </main>
       </div>
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { UnitType } from '../types';
 import { getAllCategories } from '../data/categories';
 import { UNIT_LIST } from '../data/units';
@@ -43,14 +44,13 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
     setQuantity(item.quantity !== undefined ? String(item.quantity) : '1');
     setNote(item.note || '');
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener('keydown', onKey);
     };
   }, [isOpen, item, onClose]);

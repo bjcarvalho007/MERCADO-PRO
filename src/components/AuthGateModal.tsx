@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ShoppingCart,
@@ -93,10 +94,9 @@ export const AuthGateModal: React.FC<AuthGateModalProps> = ({
   // Lock background scroll while modal is open
   useEffect(() => {
     if (!isOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     return () => {
-      document.body.style.overflow = prev;
+      unlockScroll();
     };
   }, [isOpen]);
 

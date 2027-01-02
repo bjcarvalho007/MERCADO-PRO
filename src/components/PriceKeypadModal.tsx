@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { ListItem } from '../types';
 import { getCategoryById } from '../data/categories';
 import { CategoryIcon } from './CategoryIcon';
@@ -81,10 +82,9 @@ export const PriceKeypadModal: React.FC<PriceKeypadModalProps> = ({
   // Lock background scroll while modal is open
   useEffect(() => {
     if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
     };
   }, [isOpen]);
 

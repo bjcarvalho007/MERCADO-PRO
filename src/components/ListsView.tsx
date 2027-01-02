@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatDateBR } from '../utils/dateFormat';
 import { ShoppingList } from '../types';
 import { 
   Plus, 
@@ -320,7 +321,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                         <span className="text-[10px] text-gray-400 flex items-center gap-1">
                           <Calendar className="w-3 h-3 shrink-0" />
-                          {list.date}
+                          {formatDateBR(list.date)}
                         </span>
                       </div>
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatDateBR } from '../utils/dateFormat';
 import { ShoppingList, ListItem, CatalogItem } from '../types';
 import { BudgetSummaryCard } from './BudgetSummaryCard';
 import { ItemCard } from './ItemCard';
@@ -277,7 +278,7 @@ export const ListDetailView: React.FC<ListDetailViewProps> = ({
               )}
             </div>
             <span className="text-xs text-gray-400 block leading-snug mt-0.5">
-              Modo Lista (Preparação) • {list.items.length} itens • {list.date}
+              Modo Lista (Preparação) • {list.items.length} itens • {formatDateBR(list.date)}
             </span>
           </div>
         </div>

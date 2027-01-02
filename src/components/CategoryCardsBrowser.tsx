@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { motion, AnimatePresence } from 'motion/react';
 import { CatalogItem, ListItem, CategoryDefinition } from '../types';
 import {
@@ -80,14 +81,13 @@ export const CategoryCardsBrowser: React.FC<CategoryCardsBrowserProps> = ({
   useEffect(() => {
     if (!isNewCatModalOpen) return;
     setNewCatError(null);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsNewCatModalOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener('keydown', onKey);
     };
   }, [isNewCatModalOpen]);

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, SyncState } from '../types';
 import { soundService } from '../services/audio';
@@ -133,14 +134,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   useEffect(() => {
     if (!isPhotoPreviewOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') setIsPhotoPreviewOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
+      unlockScroll();
       window.removeEventListener('keydown', onKey);
     };
   }, [isPhotoPreviewOpen]);

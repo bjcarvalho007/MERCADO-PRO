@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { lockBodyScroll } from '../utils/scrollLock';
 import { UserProfile } from '../types';
 import { PRESET_AVATARS } from '../data/avatars';
 import { UserAvatar } from './UserAvatar';
@@ -53,14 +54,13 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
     setPhotoBadge(null);
     setErrorMsg(null);
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockScroll();
       window.removeEventListener('keydown', onKey);
     };
   }, [isOpen, user.name, user.avatar, onClose]);

@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { soundService } from '../services/audio';
 import { X, Download, Share, PlusSquare, Smartphone } from 'lucide-react';
+import { lockBodyScroll } from '../utils/scrollLock';
 
 const DISMISS_SESSION_KEY = 'mercadopro_mascot_install_dismissed';
 
@@ -22,14 +23,13 @@ export const FloatingInstallMascot: React.FC = () => {
 
   useEffect(() => {
     if (!showGuide) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlockScroll = lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowGuide(false);
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
+      unlockScroll();
       window.removeEventListener('keydown', onKey);
     };
   }, [showGuide]);
