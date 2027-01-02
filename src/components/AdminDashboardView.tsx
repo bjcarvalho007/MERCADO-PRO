@@ -28,7 +28,12 @@ import {
   UserX,
   Activity,
 } from 'lucide-react';
-import { fetchAdminDashboardData, AdminDashboardData } from '../services/admin';
+import {
+  fetchAdminDashboardData,
+  adminDeleteUserAccount,
+  AdminDashboardData,
+  AdminUserRecord,
+} from '../services/admin';
 import {
   sendGlobalBroadcast,
   setBroadcastActive,
@@ -36,9 +41,11 @@ import {
 } from '../services/broadcasts';
 import {
   ADMIN_EMAIL,
+  isAdminEmail,
   isValidRealEmail,
   sendAdminEmailVerification,
 } from '../services/auth';
+import { auth } from '../services/firebase';
 import { BroadcastMessage, BroadcastType } from '../types';
 import { UserAvatar } from './UserAvatar';
 import { ConfirmModal } from './ConfirmModal';
@@ -135,6 +142,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [isSendingBroadcast, setIsSendingBroadcast] = useState(false);
   const [bcToDelete, setBcToDelete] = useState<BroadcastMessage | null>(null);
   const [busyBcId, setBusyBcId] = useState<string | null>(null);
+
+  // User deletion state
+  const [userToDelete, setUserToDelete] = useState<{
+    record: AdminUserRecord;
+    handle?: string;
+  } | null>(null);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [lastDeletedAccount, setLastDeletedAccount] = useState<{
+    label: string;
+    email?: string;
+  } | null>(null);
 
   // Action toast
   const [actionToast, setActionToast] = useState<{
@@ -265,6 +283,38 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     } finally {
       setBusyBcId(null);
       setBcToDelete(null);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!userToDelete) return;
+    const { record, handle } = userToDelete;
+    setBusyUserId(record.id);
+    try {
+      await adminDeleteUserAccount(record, handle);
+      setData(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          users: prev.users.filter(u => u.id !== record.id),
+          usernames: prev.usernames.filter(
+            c => c.uid !== record.id && (!handle || c.username !== handle)
+          ),
+        };
+      });
+      const label = handle ? `@${handle}` : record.name || 'Conta';
+      setLastDeletedAccount({
+        label,
+        email: record.email || undefined,
+      });
+      showToast('success', `${label} excluída e bloqueada imediatamente no app.`);
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Não foi possível excluir esta conta.'
+      );
+    } finally {
+      setBusyUserId(null);
     }
   };
 
@@ -768,6 +818,37 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
 
+          {lastDeletedAccount && (
+            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300/70 dark:border-amber-700/50 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 text-xs text-amber-900 dark:text-amber-100">
+                <p className="font-extrabold">
+                  {lastDeletedAccount.label} foi removida e bloqueada no app.
+                </p>
+                <p className="text-amber-800/90 dark:text-amber-200/80 leading-relaxed">
+                  Perfil, @usuário e preferências foram apagados e o acesso foi bloqueado. Se desejar remover também o login de e-mail/senha{lastDeletedAccount.email ? ` (${lastDeletedAccount.email})` : ''}, exclua no Firebase Authentication.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href="https://console.firebase.google.com/project/mercado-pro2027/authentication/users"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Abrir Authentication</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLastDeletedAccount(null)}
+                  className="px-2.5 py-2 rounded-xl bg-amber-200/60 dark:bg-amber-900/40 hover:bg-amber-200 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-100 text-xs font-bold transition cursor-pointer"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          )}
+
           {filteredUsers.length === 0 ? (
             <div className="bg-white dark:bg-[#1D2521] border border-gray-100 dark:border-gray-800 rounded-3xl p-10 text-center text-sm text-gray-500 dark:text-gray-400">
               Nenhum usuário encontrado com este filtro.
@@ -888,6 +969,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           Resumo: {privCount} privada(s) · {sharedCount} compartilhada(s) · itens e valores protegidos
                         </span>
                       </p>
+                    )}
+
+                    {!isAdminEmail(u.email) && u.id !== auth.currentUser?.uid && (
+                      <div className="pt-2 border-t border-gray-100 dark:border-gray-800 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={busyUserId === u.id}
+                          onClick={() => setUserToDelete({ record: u, handle })}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-50 dark:bg-red-950/30 hover:bg-[#E05252] text-[#E05252] hover:text-white text-[11px] font-bold transition active:scale-95 disabled:opacity-50 cursor-pointer"
+                        >
+                          {busyUserId === u.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{busyUserId === u.id ? 'Excluindo...' : 'Excluir conta'}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 );
@@ -1193,6 +1292,28 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         cancelText="Cancelar"
         onConfirm={handleConfirmDeleteBroadcast}
         onClose={() => setBcToDelete(null)}
+      />
+
+      {/* CONFIRM DELETE USER ACCOUNT */}
+      <ConfirmModal
+        isOpen={Boolean(userToDelete)}
+        title="Excluir esta conta do app?"
+        description={
+          userToDelete
+            ? `A conta ${
+                userToDelete.handle
+                  ? `@${userToDelete.handle}`
+                  : userToDelete.record.name || 'selecionada'
+              }${
+                userToDelete.record.email ? ` (${userToDelete.record.email})` : ''
+              } terá perfil, @usuário e preferências apagados e o acesso será bloqueado e desconectado imediatamente. Para apagar também o e-mail/senha de login, você receberá o link direto do Firebase Authentication.`
+            : ''
+        }
+        confirmText="Excluir e bloquear conta"
+        cancelText="Cancelar"
+        isDestructive={true}
+        onConfirm={handleConfirmDeleteUser}
+        onClose={() => setUserToDelete(null)}
       />
     </div>
   );

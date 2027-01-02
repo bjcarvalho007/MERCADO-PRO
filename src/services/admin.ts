@@ -1,4 +1,13 @@
-import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  setDoc,
+} from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { isAdminEmail, reloadCurrentAuthUser } from './auth';
 import { BroadcastMessage, UserProfile } from '../types';
@@ -137,3 +146,90 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     };
   }
 }
+
+/**
+ * Deletes a user's app account records from Firestore and immediately revokes their access
+ * via /revokedUsers/{uid}. Note: removing the raw Firebase Auth email/password credential
+ * of another user requires Firebase Admin SDK or Firebase Console → Authentication.
+ */
+export async function adminDeleteUserAccount(
+  targetUser: AdminUserRecord,
+  usernameClaim?: string
+): Promise<{ deletedUsername: boolean; deletedProfile: boolean; deletedCatalogPrefs: boolean }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !isAdminEmail(currentUser.email)) {
+    throw new Error('Apenas o administrador BJC pode excluir contas.');
+  }
+
+  if (targetUser.id === currentUser.uid || isAdminEmail(targetUser.email)) {
+    throw new Error('Por segurança, a conta do administrador BJC não pode ser excluída por aqui.');
+  }
+
+  try {
+    await currentUser.getIdToken(true);
+  } catch {
+    // Continue; Firestore will surface permission/network errors clearly
+  }
+
+  const normalizedHandle = (usernameClaim || targetUser.username || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+
+  // 1) Write revocation tombstone first so the user is kicked out right away
+  try {
+    await setDoc(doc(db, 'revokedUsers', targetUser.id), {
+      uid: targetUser.id,
+      username: normalizedHandle || '',
+      email: (targetUser.email || '').slice(0, 120),
+      deletedAt: Date.now(),
+      deletedBy: currentUser.email || 'admin',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+      throw new Error(
+        'Publique o arquivo firestore.rules atualizado no Firebase Console para habilitar a exclusão de contas pelo admin.'
+      );
+    }
+    throw new Error('Não foi possível revogar a conta agora. Verifique sua conexão e tente novamente.');
+  }
+
+  let deletedProfile = false;
+  let deletedUsername = false;
+  let deletedCatalogPrefs = false;
+
+  // 2) Delete user profile doc
+  try {
+    await deleteDoc(doc(db, 'users', targetUser.id));
+    deletedProfile = true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+      throw new Error(
+        'Publique o arquivo firestore.rules atualizado no Firebase Console para concluir a exclusão do perfil.'
+      );
+    }
+  }
+
+  // 3) Free @username claim
+  if (normalizedHandle) {
+    try {
+      await deleteDoc(doc(db, 'usernames', normalizedHandle));
+      deletedUsername = true;
+    } catch {
+      // Non-fatal if claim doc was already absent
+    }
+  }
+
+  // 4) Remove catalogPrefs doc (blind delete — admin never reads its contents)
+  try {
+    await deleteDoc(doc(db, 'users', targetUser.id, 'meta', 'catalogPrefs'));
+    deletedCatalogPrefs = true;
+  } catch {
+    // Non-fatal if doc doesn't exist
+  }
+
+  return { deletedUsername, deletedProfile, deletedCatalogPrefs };
+}
+

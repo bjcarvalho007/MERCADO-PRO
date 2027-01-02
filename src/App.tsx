@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User as FirebaseUser } from 'firebase/auth';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition, BroadcastMessage, DirectListInvite } from './types';
 import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST, normalizeItemName } from './services/storage';
 import { soundService } from './services/audio';
@@ -11,7 +12,7 @@ import {
   isAppHiddenOrBackground,
   warmOfflineCache,
 } from './services/notifications';
-import { testFirestoreConnection } from './services/firebase';
+import { db, testFirestoreConnection } from './services/firebase';
 import { subscribeAuthState, logoutUser, syncClaimDisplayName, isValidRealEmail, isAdminEmail, detectDeviceLabel } from './services/auth';
 import {
   pushProfileToCloud,
@@ -964,6 +965,34 @@ export default function App() {
     clearLocalSessionState();
     triggerFamilyToast('MercadoPro', 'avatar_cart', 'Sua conta foi excluída permanentemente.');
   };
+
+  // Immediately kick out and clear local session if admin deletes/revokes this account while online
+  const clearSessionRef = useRef(clearLocalSessionState);
+  clearSessionRef.current = clearLocalSessionState;
+  const familyToastRef = useRef(triggerFamilyToast);
+  familyToastRef.current = triggerFamilyToast;
+
+  useEffect(() => {
+    if (!firebaseUser || isAdminEmail(firebaseUser.email)) return;
+    const unsubscribe = onSnapshot(
+      doc(db, 'revokedUsers', firebaseUser.uid),
+      snap => {
+        if (snap.exists()) {
+          logoutUser().catch(() => {});
+          clearSessionRef.current();
+          familyToastRef.current(
+            'MercadoPro',
+            'avatar_cart',
+            'Esta conta foi excluída pelo administrador.'
+          );
+        }
+      },
+      () => {
+        // Ignore offline/permission errors to avoid disrupting normal sessions
+      }
+    );
+    return unsubscribe;
+  }, [firebaseUser]);
 
   const handleEmailReloginRequired = async (newEmail: string) => {
     try {

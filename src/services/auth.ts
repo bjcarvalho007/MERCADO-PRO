@@ -95,6 +95,9 @@ export function formatFirebaseAuthError(error: unknown): string {
   const code = (error as { code?: string })?.code || '';
   const msg = error instanceof Error ? error.message : String(error);
 
+  if (msg.includes('ACCOUNT_REVOKED_BY_ADMIN')) {
+    return 'Esta conta foi excluída pelo administrador.';
+  }
   if (code === 'auth/email-already-in-use' || msg.includes('USERNAME_TAKEN')) {
     return msg.includes('USERNAME_TAKEN')
       ? 'Esse nome de usuário já está em uso. Escolha outro nome!'
@@ -316,6 +319,21 @@ export async function loginWithUsername(
   try {
     const credential = await signInWithEmailAndPassword(auth, authEmail, password);
     const firebaseUser = credential.user;
+
+    // Reject login immediately if the account was deleted/revoked by the admin
+    if (!isAdminEmail(firebaseUser.email)) {
+      try {
+        const revokedSnap = await getDoc(doc(db, 'revokedUsers', firebaseUser.uid));
+        if (revokedSnap.exists()) {
+          await signOut(auth).catch(() => {});
+          throw new Error('ACCOUNT_REVOKED_BY_ADMIN');
+        }
+      } catch (revErr) {
+        if (revErr instanceof Error && revErr.message === 'ACCOUNT_REVOKED_BY_ADMIN') {
+          throw revErr;
+        }
+      }
+    }
 
     const profileSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
     let profile: UserProfile;

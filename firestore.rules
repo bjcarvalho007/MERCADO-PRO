@@ -158,7 +158,7 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.username == username
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName']);
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow delete: if (isSignedIn() && resource.data.uid == request.auth.uid) || isAdmin();
     }
 
     // Códigos de convite para entrar via link, código ou QR Code (privado dos participantes)
@@ -196,7 +196,14 @@ service cloud.firestore {
         && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
       allow delete: if isSignedIn()
         && isValidId(inviteId)
-        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid || isAdmin());
+    }
+
+    // Marca de contas excluídas pelo administrador (bloqueia acesso imediato mesmo antes da remoção manual no Auth)
+    match /revokedUsers/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(userId);
     }
 
     // Listas compartilhadas em tempo real — SOMENTE membros têm acesso (admin NÃO lê conteúdo/valores)
@@ -248,7 +255,7 @@ service cloud.firestore {
       allow create, update: if isOwner(userId)
         && isValidId(userId)
         && isValidProfile(userId, request.resource.data);
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if (isOwner(userId) && isValidId(userId)) || isAdmin();
 
       // Listas privadas: SOMENTE o dono pode ler/escrever (nem o admin lê itens ou valores)
       match /lists/{listId} {
@@ -257,7 +264,7 @@ service cloud.firestore {
         allow create, update: if isOwner(userId)
           && isValidId(listId)
           && isValidPrivateList(userId, listId, request.resource.data);
-        allow delete: if isOwner(userId) && isValidId(listId);
+        allow delete: if (isOwner(userId) && isValidId(listId)) || isAdmin();
       }
 
       // Histórico de compras e valores: SOMENTE o dono pode ler/escrever
@@ -267,7 +274,7 @@ service cloud.firestore {
         allow create, update: if isOwner(userId)
           && isValidId(historyId)
           && isValidHistory(historyId, request.resource.data);
-        allow delete: if isOwner(userId) && isValidId(historyId);
+        allow delete: if (isOwner(userId) && isValidId(historyId)) || isAdmin();
       }
 
       // Preferências de catálogo: SOMENTE o dono
@@ -276,7 +283,7 @@ service cloud.firestore {
         allow create, update: if isOwner(userId)
           && docId == 'catalogPrefs'
           && isValidCatalogPrefs(request.resource.data);
-        allow delete: if isOwner(userId) && docId == 'catalogPrefs';
+        allow delete: if (isOwner(userId) && docId == 'catalogPrefs') || isAdmin();
       }
     }
 
