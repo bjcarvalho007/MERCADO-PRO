@@ -37,6 +37,7 @@ interface QuickAddDrawerProps {
     additionalQty: number,
     targetListId?: string
   ) => void;
+  onCreateList?: () => void;
   currentUser: { name: string; avatar: string };
 }
 
@@ -48,6 +49,7 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
   existingItems,
   onAddItem,
   onUpdateExistingQuantity,
+  onCreateList,
   currentUser,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -125,6 +127,71 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
   }, [isOpen, duplicateWarning, onClose]);
 
   if (!isOpen || typeof document === 'undefined') return null;
+
+  const hasNoActiveLists =
+    availableLists !== undefined && availableLists.filter(l => l.status === 'active').length === 0;
+
+  if (hasNoActiveLists) {
+    return createPortal(
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-[100] w-screen h-dvh bg-[#F7F9F8] dark:bg-[#121715] flex flex-col"
+      >
+        <header className="shrink-0 bg-white dark:bg-[#1D2521] border-b border-gray-100 dark:border-gray-800 px-3.5 sm:px-6 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Voltar"
+              className="p-2 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-white">
+              Adicionar Produto
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="p-2 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </header>
+
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="w-full max-w-sm bg-white dark:bg-[#1D2521] border border-gray-100 dark:border-gray-800 rounded-3xl p-6 text-center shadow-sm space-y-4">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#16A36A]/12 text-[#16A36A] flex items-center justify-center">
+              <ListChecks className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-extrabold text-gray-900 dark:text-white">
+                Nenhuma lista aberta
+              </h3>
+              <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 leading-relaxed">
+                Crie uma nova lista para adicionar produtos. Itens não podem ser adicionados em listas já concluídas.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                if (onCreateList) onCreateList();
+              }}
+              className="w-full py-3 px-4 rounded-2xl bg-[#16A36A] hover:bg-[#128958] text-white font-extrabold text-sm shadow-md shadow-[#16A36A]/25 flex items-center justify-center gap-2 active:scale-95 transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>Criar Nova Lista</span>
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  }
 
   const currentTargetList = activeListOptions.find(l => l.id === selectedTargetListId);
   const currentExistingItems = currentTargetList
@@ -206,6 +273,11 @@ export const QuickAddDrawer: React.FC<QuickAddDrawerProps> = ({
       i => normalizeItemName(i.name) === normalizeItemName(itemName)
     );
     const chosenId = currentTargetList?.id || selectedTargetListId || listId;
+    if (!chosenId || (currentTargetList && currentTargetList.status !== 'active')) {
+      onClose();
+      if (onCreateList) onCreateList();
+      return;
+    }
 
     onAddItem(
       {

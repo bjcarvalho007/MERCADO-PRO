@@ -1188,14 +1188,16 @@ export default function App() {
     });
   }, [authReady, firebaseUser, handleJoinSharedList, triggerFamilyToast]);
 
-  // Find currently selected list
+  // Find currently selected list (only active lists can receive new products via +)
   const currentList = selectedListId ? lists.find(l => l.id === selectedListId) : null;
+  const activeLists = lists.filter(l => l.status === 'active');
   const targetListForQuickAdd = (isSupermarketMode && supermarketList)
-    ? (lists.find(l => l.id === supermarketList.id) || supermarketList)
-    : (currentList || lists.find(l => l.status === 'active') || lists[0]);
+    ? (activeLists.find(l => l.id === supermarketList.id) || (supermarketList.status === 'active' ? supermarketList : null))
+    : ((currentList && currentList.status === 'active' ? currentList : null) || activeLists[0] || null);
 
   const handleTriggerQuickAdd = () => {
-    if (lists.length === 0) {
+    if (activeLists.length === 0) {
+      setIsQuickAddOpen(false);
       setIsCreateListOpen(true);
     } else {
       setIsQuickAddOpen(true);
@@ -1519,14 +1521,18 @@ export default function App() {
     explicitListId?: string
   ) => {
     let listId = explicitListId || targetListForQuickAdd?.id;
-    if (!listId) {
-      // Auto-create initial list if user adds item directly
-      const newList = storageService.createList({ name: 'Minhas Compras', ownerId: firebaseUser?.uid || userRef.current.id });
-      listId = newList.id;
-      setSelectedListId(listId);
+    const candidateList = listId
+      ? storageService.getListById(listId) || lists.find(l => l.id === listId)
+      : undefined;
+
+    if (!listId || !candidateList || candidateList.status !== 'active') {
+      // Never add products to a completed/archived list — ask user to create a new list instead
+      setIsQuickAddOpen(false);
+      setIsCreateListOpen(true);
+      return;
     }
 
-    const targetList = storageService.getListById(listId) || lists.find(l => l.id === listId);
+    const targetList = candidateList;
     if (
       targetList &&
       checkDuplicateAndPrompt(
@@ -1906,14 +1912,20 @@ export default function App() {
         <QuickAddDrawer
           isOpen={isQuickAddOpen}
           onClose={() => setIsQuickAddOpen(false)}
-          listId={freshList.id}
-          availableLists={lists.filter(l => l.status === 'active')}
-          existingItems={freshList.items}
+          listId={freshList.status === 'active' ? freshList.id : ''}
+          availableLists={activeLists}
+          existingItems={freshList.status === 'active' ? freshList.items : []}
           onAddItem={(itemData, chosenListId) => {
-            handleAddItemToList(itemData, chosenListId || freshList.id);
+            handleAddItemToList(itemData, chosenListId || (freshList.status === 'active' ? freshList.id : undefined));
           }}
           onUpdateExistingQuantity={(itemId, addQty, chosenListId) => {
-            handleIncreaseExistingItemQuantity(chosenListId || freshList.id, itemId, addQty);
+            const targetId = chosenListId || (freshList.status === 'active' ? freshList.id : undefined);
+            if (targetId) handleIncreaseExistingItemQuantity(targetId, itemId, addQty);
+          }}
+          onCreateList={() => {
+            setIsQuickAddOpen(false);
+            setIsSupermarketMode(false);
+            setIsCreateListOpen(true);
           }}
           currentUser={{ name: user.name || 'Você', avatar: user.avatar || 'avatar_cart' }}
         />
@@ -2219,8 +2231,8 @@ export default function App() {
       <QuickAddDrawer
         isOpen={isQuickAddOpen}
         onClose={() => setIsQuickAddOpen(false)}
-        listId={targetListForQuickAdd?.id || 'list_demo_01'}
-        availableLists={lists.filter(l => l.status === 'active')}
+        listId={targetListForQuickAdd?.id || ''}
+        availableLists={activeLists}
         existingItems={targetListForQuickAdd?.items || []}
         onAddItem={(itemData, chosenListId) => {
           handleAddItemToList(itemData, chosenListId || targetListForQuickAdd?.id);
@@ -2230,6 +2242,10 @@ export default function App() {
           if (targetId) {
             handleIncreaseExistingItemQuantity(targetId, itemId, addQty);
           }
+        }}
+        onCreateList={() => {
+          setIsQuickAddOpen(false);
+          setIsCreateListOpen(true);
         }}
         currentUser={{ name: user.name || 'Você', avatar: user.avatar || 'avatar_cart' }}
       />
