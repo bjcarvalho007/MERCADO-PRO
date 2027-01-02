@@ -31,8 +31,11 @@ export const AppStartupIntro: React.FC<AppStartupIntroProps> = ({
   onFinish,
 }) => {
   const [phase, setPhase] = useState<'ready' | 'launching'>('ready');
+  const phaseRef = useRef<'ready' | 'launching'>('ready');
   const finishTimerRef = useRef<number | null>(null);
   const finishedRef = useRef(false);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
   const greeting = useMemo(() => getGreeting(), []);
   const firstName = useMemo(() => getFirstName(userName), [userName]);
@@ -60,11 +63,12 @@ export const AppStartupIntro: React.FC<AppStartupIntroProps> = ({
       window.clearTimeout(finishTimerRef.current);
       finishTimerRef.current = null;
     }
-    onFinish();
+    onFinishRef.current();
   };
 
   const handleEnter = () => {
-    if (phase === 'launching') return;
+    if (phaseRef.current === 'launching') return;
+    phaseRef.current = 'launching';
     setPhase('launching');
     try {
       soundService.playStartupIntroSound();
@@ -73,7 +77,7 @@ export const AppStartupIntro: React.FC<AppStartupIntroProps> = ({
     }
     finishTimerRef.current = window.setTimeout(() => {
       complete();
-    }, 620);
+    }, 580);
   };
 
   useEffect(() => {
@@ -86,12 +90,18 @@ export const AppStartupIntro: React.FC<AppStartupIntroProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      if (finishTimerRef.current !== null) {
-        window.clearTimeout(finishTimerRef.current);
-      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current);
+        finishTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const isLaunching = phase === 'launching';
 
