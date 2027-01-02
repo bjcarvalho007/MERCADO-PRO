@@ -175,4 +175,20 @@ export interface ShoppingHistoryRecord {
   completedAt: number;
 }
 
+export interface DirectListInvite {
+  id: string;
+  listId: string;
+  listName: string;
+  inviteCode: string;
+  fromUid: string;
+  fromName: string;
+  fromUsername?: string;
+  fromAvatar: string;
+  toUid: string;
+  toUsername: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: number;
+  updatedAt: number;
+}
+
 export type SyncState = 'synced' | 'syncing' | 'offline' | 'error';

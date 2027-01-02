@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User as FirebaseUser } from 'firebase/auth';
-import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition, BroadcastMessage } from './types';
+import { ShoppingList, ListItem, UserProfile, ShoppingHistoryRecord, SyncState, CatalogItem, ActivityLogItem, CategoryDefinition, BroadcastMessage, DirectListInvite } from './types';
 import { storageService, DEFAULT_USER, INITIAL_DEMO_LIST, normalizeItemName } from './services/storage';
 import { soundService } from './services/audio';
 import {
@@ -28,6 +28,8 @@ import {
   clearCloudUserData,
   subscribeToUserRealtimeData,
   joinSharedListByCode,
+  subscribeIncomingInvites,
+  respondToDirectInvite,
   createActivityEntry,
   normalizeInviteCode,
   appendActivity,
@@ -61,6 +63,7 @@ import {
 import { QuickAddDrawer } from './components/QuickAddDrawer';
 import { CreateListModal } from './components/CreateListModal';
 import { ShareListModal } from './components/ShareListModal';
+import { PendingInvitesBanner } from './components/PendingInvitesBanner';
 import { QRScannerModal } from './components/QRScannerModal';
 import { EditProfileModal } from './components/EditProfileModal';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -182,6 +185,8 @@ export default function App() {
   const [authSessionKey, setAuthSessionKey] = useState(0);
   const [hasDismissedAuth, setHasDismissedAuth] = useState(false);
   const [activeBroadcast, setActiveBroadcast] = useState<BroadcastMessage | null>(null);
+  const [incomingInvites, setIncomingInvites] = useState<DirectListInvite[]>([]);
+  const seenInviteIdsRef = useRef<Set<string>>(new Set());
   const seenBroadcastIdsRef = useRef<Set<string>>(new Set());
   const hasLoadedBroadcastsOnceRef = useRef(false);
   const lastSummaryJsonRef = useRef<string>('');
@@ -430,6 +435,8 @@ export default function App() {
         privateListsRef.current = [];
         sharedListsRef.current = [];
         seenActivityIdsRef.current.clear();
+        seenInviteIdsRef.current.clear();
+        setIncomingInvites([]);
         hasLoadedSharedOnceRef.current = false;
         lastSummaryJsonRef.current = '';
       }
@@ -482,6 +489,74 @@ export default function App() {
     });
     return unsubscribe;
   }, []);
+
+  // Real-time direct list invitations sent to this user's @username
+  useEffect(() => {
+    if (!firebaseUser) {
+      setIncomingInvites([]);
+      seenInviteIdsRef.current.clear();
+      return;
+    }
+    const uid = firebaseUser.uid;
+    const unsubscribe = subscribeIncomingInvites(
+      uid,
+      invites => {
+        setIncomingInvites(invites);
+        const newest = invites[0];
+        if (newest && !seenInviteIdsRef.current.has(newest.id)) {
+          seenInviteIdsRef.current.add(newest.id);
+          soundService.playPartnerEventSound('join_list');
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            try {
+              navigator.vibrate([120, 60, 120]);
+            } catch {
+              // Ignore vibrate restriction
+            }
+          }
+          showSystemNotification({
+            title: 'Convite de Lista Compartilhada',
+            body: `${newest.fromName} convidou você para "${newest.listName}".`,
+            tag: `invite-${newest.id}`,
+            requireInteraction: true,
+          }).catch(() => {});
+        }
+      },
+      err => {
+        console.warn('Direct invites listener error:', err);
+      }
+    );
+    return unsubscribe;
+  }, [firebaseUser]);
+
+  const handleAcceptDirectInvite = useCallback(async (invite: DirectListInvite) => {
+    if (!firebaseUser) return;
+    const joined = await respondToDirectInvite(invite, 'accept', firebaseUser.uid, userRef.current);
+    setIncomingInvites(prev => prev.filter(i => i.id !== invite.id));
+    if (joined) {
+      (joined.recentActivity || []).forEach(a => {
+        if (a?.id) seenActivityIdsRef.current.add(a.id);
+      });
+      sharedListsRef.current = [
+        joined,
+        ...sharedListsRef.current.filter(l => l.id !== joined.id),
+      ];
+      mergeAndApplyLists();
+      setIsSupermarketMode(false);
+      navigateToTab('lists', joined.id);
+      soundService.playSuccessSound();
+      triggerFamilyToast(
+        invite.fromName,
+        invite.fromAvatar,
+        `Você entrou na lista "${joined.name}" ao vivo!`
+      );
+    }
+  }, [firebaseUser, mergeAndApplyLists, triggerFamilyToast]);
+
+  const handleDeclineDirectInvite = useCallback(async (invite: DirectListInvite) => {
+    if (!firebaseUser) return;
+    await respondToDirectInvite(invite, 'decline', firebaseUser.uid, userRef.current);
+    setIncomingInvites(prev => prev.filter(i => i.id !== invite.id));
+  }, [firebaseUser]);
 
   // Privacy-safe session & list-count summary sync (no item names or prices ever sent)
   useEffect(() => {
@@ -1800,6 +1875,15 @@ export default function App() {
           }}
         />
 
+        {/* REAL-TIME @USERNAME LIST INVITES IN SUPERMARKET MODE */}
+        {!showStartupIntro && !activeBroadcast && incomingInvites.length > 0 && (
+          <PendingInvitesBanner
+            invites={incomingInvites}
+            onAccept={handleAcceptDirectInvite}
+            onDecline={handleDeclineDirectInvite}
+          />
+        )}
+
         {/* TIME-OF-DAY ANIMATED STARTUP INTRO */}
         {showStartupIntro && (
           <AppStartupIntro
@@ -1817,6 +1901,15 @@ export default function App() {
     <div className="min-h-screen bg-[#F7F9F8] dark:bg-[#121715] text-[#202824] dark:text-[#E8EFEA] flex flex-col">
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />
+
+      {/* REAL-TIME @USERNAME LIST INVITES */}
+      {!showStartupIntro && !activeBroadcast && incomingInvites.length > 0 && (
+        <PendingInvitesBanner
+          invites={incomingInvites}
+          onAccept={handleAcceptDirectInvite}
+          onDecline={handleDeclineDirectInvite}
+        />
+      )}
 
       {/* Super Real-Time Shared List Celebration Animation */}
       <SharedActivityCelebration
@@ -2051,6 +2144,7 @@ export default function App() {
           onClose={() => setIsShareModalOpen(false)}
           list={currentList}
           currentUserId={firebaseUser?.uid}
+          currentUser={user}
           onOpenScanner={() => setIsQrScannerOpen(true)}
         />
       )}

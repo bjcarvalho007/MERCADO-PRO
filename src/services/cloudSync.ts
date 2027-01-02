@@ -23,6 +23,7 @@ import {
   ActivityLogItem,
   ListMember,
   CategoryDefinition,
+  DirectListInvite,
 } from '../types';
 import { INITIAL_CATALOG } from '../data/catalog';
 
@@ -690,3 +691,161 @@ export async function clearCloudUserData(uid: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
   }
 }
+
+export function normalizeInviteUsername(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, '');
+}
+
+export interface FoundUsernameAccount {
+  uid: string;
+  username: string;
+  displayName: string;
+}
+
+export async function lookupUserByUsername(
+  rawUsername: string
+): Promise<FoundUsernameAccount> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Conecte-se à internet para buscar e convidar pelo @usuario.');
+  }
+
+  const normalized = normalizeInviteUsername(rawUsername);
+  if (!normalized || normalized.length < 3 || normalized.length > 24 || !/^[a-z0-9._-]+$/.test(normalized)) {
+    throw new Error('Digite um @usuario válido (mínimo 3 letras/números, sem espaços).');
+  }
+
+  const snap = await getDoc(doc(db, 'usernames', normalized));
+  if (!snap.exists()) {
+    throw new Error(`Não encontramos nenhum usuário com "@${normalized}". Confira se digitou certo.`);
+  }
+
+  const data = snap.data() as { uid?: string; username?: string; displayName?: string };
+  if (!data?.uid) {
+    throw new Error(`A conta "@${normalized}" está indisponível para convites.`);
+  }
+
+  return {
+    uid: data.uid,
+    username: data.username || normalized,
+    displayName: data.displayName || normalized,
+  };
+}
+
+export async function sendDirectListInviteByUsername(
+  list: ShoppingList,
+  rawTargetUsername: string,
+  senderUid: string,
+  senderProfile: UserProfile
+): Promise<{ target: FoundUsernameAccount; invite: DirectListInvite }> {
+  const target = await lookupUserByUsername(rawTargetUsername);
+
+  if (target.uid === senderUid) {
+    throw new Error('Você não pode enviar convite para o seu próprio @usuario.');
+  }
+
+  const existingMemberIds = Array.isArray(list.memberIds) ? list.memberIds : [];
+  if (existingMemberIds.includes(target.uid)) {
+    throw new Error(`@${target.username} já está participando desta lista!`);
+  }
+
+  const inviteCode = normalizeInviteCode(list.inviteCode);
+  if (!inviteCode || inviteCode.length < 4) {
+    throw new Error('Esta lista ainda não possui um código válido de compartilhamento.');
+  }
+
+  // Ensure the shared invite doc exists when the sender is the owner
+  const ownerId = list.ownerId && list.ownerId !== 'usr_me' ? list.ownerId : senderUid;
+  if (ownerId === senderUid) {
+    await setDoc(doc(db, 'invites', inviteCode), {
+      listId: list.id,
+      ownerId: senderUid,
+      listName: (list.name || 'Lista').slice(0, 100),
+      inviteCode,
+      createdAt: Date.now(),
+    }).catch(() => {
+      // Non-fatal if invite doc already exists
+    });
+  }
+
+  const safeListId = list.id.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeTargetUid = target.uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const inviteId = `inv_${safeListId}_${safeTargetUid}`.slice(0, 128);
+  const now = Date.now();
+
+  const fromUsernameRaw = senderProfile.username ? normalizeInviteUsername(senderProfile.username) : '';
+  const invite: DirectListInvite = stripUndefined({
+    id: inviteId,
+    listId: list.id,
+    listName: (list.name || 'Lista').slice(0, 100),
+    inviteCode,
+    fromUid: senderUid,
+    fromName: (senderProfile.name?.trim() || fromUsernameRaw || 'Alguém').slice(0, 60),
+    fromUsername: fromUsernameRaw && /^[a-z0-9._-]{3,24}$/.test(fromUsernameRaw) ? fromUsernameRaw : undefined,
+    fromAvatar: safeAvatarForCloud(senderProfile.avatar),
+    toUid: target.uid,
+    toUsername: target.username,
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await setDoc(doc(db, 'userInvites', inviteId), invite);
+  return { target, invite };
+}
+
+export function subscribeIncomingInvites(
+  uid: string,
+  onInvites: (invites: DirectListInvite[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'userInvites'),
+    where('toUid', '==', uid),
+    limit(20)
+  );
+  return onSnapshot(
+    q,
+    snap => {
+      const pending = snap.docs
+        .map(d => d.data() as DirectListInvite)
+        .filter(inv => inv && inv.status === 'pending')
+        .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+      onInvites(pending);
+    },
+    err => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function respondToDirectInvite(
+  invite: DirectListInvite,
+  action: 'accept' | 'decline',
+  uid: string,
+  userProfile: UserProfile
+): Promise<ShoppingList | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Conecte-se à internet para responder a este convite.');
+  }
+
+  let joinedList: ShoppingList | null = null;
+  if (action === 'accept') {
+    joinedList = await joinSharedListByCode(invite.inviteCode, uid, userProfile);
+  }
+
+  await updateDoc(doc(db, 'userInvites', invite.id), {
+    status: action === 'accept' ? 'accepted' : 'declined',
+    updatedAt: Date.now(),
+  }).catch(() => {
+    // Non-fatal if invite doc was already removed by sender
+  });
+
+  return joinedList;
+}
+

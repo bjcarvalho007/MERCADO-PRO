@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { ShoppingList, ActivityLogItem } from '../types';
+import { ShoppingList, ActivityLogItem, UserProfile } from '../types';
 import { storageService } from '../services/storage';
 import { soundService } from '../services/audio';
+import { sendDirectListInviteByUsername, normalizeInviteUsername } from '../services/cloudSync';
 import { UserAvatar } from './UserAvatar';
 import {
   Users,
@@ -22,6 +23,9 @@ import {
   Trash2,
   Edit3,
   ScanLine,
+  AtSign,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 
 interface ShareListModalProps {
@@ -29,6 +33,7 @@ interface ShareListModalProps {
   onClose: () => void;
   list: ShoppingList;
   currentUserId?: string;
+  currentUser?: UserProfile;
   onOpenScanner?: () => void;
 }
 
@@ -65,13 +70,26 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
   onClose,
   list,
   currentUserId,
+  currentUser,
   onOpenScanner,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [downloadedQr, setDownloadedQr] = useState(false);
   const [activeSection, setActiveSection] = useState<'share' | 'activity'>('share');
+  const [targetUsername, setTargetUsername] = useState('');
+  const [isSendingInvite, setIsSendingInvite] = useState(false);
+  const [inviteFeedback, setInviteFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [sentToUsernames, setSentToUsernames] = useState<string[]>([]);
   const qrContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setTargetUsername('');
+      setInviteFeedback(null);
+      setIsSendingInvite(false);
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -191,6 +209,48 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
     }
   };
 
+  const handleSendDirectInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUserId || !currentUser) {
+      setInviteFeedback({
+        type: 'err',
+        text: 'Faça login na sua conta para enviar convites pelo @usuario.',
+      });
+      return;
+    }
+    const clean = normalizeInviteUsername(targetUsername);
+    if (!clean) {
+      setInviteFeedback({ type: 'err', text: 'Digite o @usuario da pessoa (ex: @maria).' });
+      return;
+    }
+
+    setIsSendingInvite(true);
+    setInviteFeedback(null);
+    try {
+      const { target } = await sendDirectListInviteByUsername(
+        list,
+        clean,
+        currentUserId,
+        currentUser
+      );
+      soundService.playSuccessSound();
+      setTargetUsername('');
+      setSentToUsernames(prev => (prev.includes(target.username) ? prev : [target.username, ...prev]));
+      setInviteFeedback({
+        type: 'ok',
+        text: `Convite enviado para @${target.username} (${target.displayName})! Assim que abrir o app, aparece para aceitar na hora.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível enviar o convite.';
+      const friendly = msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')
+        ? 'Permissão pendente no Firebase. Publique as regras atualizadas (firestore.rules) no Console do Firebase.'
+        : msg;
+      setInviteFeedback({ type: 'err', text: friendly });
+    } finally {
+      setIsSendingInvite(false);
+    }
+  };
+
   return createPortal(
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-xs animate-in fade-in duration-200"
@@ -264,6 +324,96 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
         <div className="p-5 space-y-5 overflow-y-auto flex-1">
           {activeSection === 'share' ? (
             <>
+              {/* Direct Invite by @username */}
+              <form
+                onSubmit={handleSendDirectInvite}
+                className="p-4 rounded-3xl bg-white dark:bg-[#17201B] border-2 border-[#16A36A]/35 shadow-xs space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="share-username-input"
+                    className="text-xs font-extrabold text-gray-900 dark:text-white flex items-center gap-1.5"
+                  >
+                    <AtSign className="w-4 h-4 text-[#16A36A]" />
+                    <span>Convidar direto pelo @usuario</span>
+                  </label>
+                  <span className="text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full">
+                    Mais prático
+                  </span>
+                </div>
+
+                <div className="flex gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-black text-[#16A36A] pointer-events-none">
+                      @
+                    </span>
+                    <input
+                      id="share-username-input"
+                      type="text"
+                      value={targetUsername}
+                      onChange={e => {
+                        setTargetUsername(e.target.value.replace(/^@+/, '').replace(/\s+/g, ''));
+                        if (inviteFeedback) setInviteFeedback(null);
+                      }}
+                      placeholder="ex: maria.silva"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      className="w-full pl-7 pr-3 py-2.5 text-xs sm:text-sm font-semibold bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-hidden focus:ring-2 focus:ring-[#16A36A]/40 focus:border-[#16A36A]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSendingInvite || !targetUsername.trim()}
+                    className="px-4 py-2.5 rounded-xl bg-[#16A36A] hover:bg-[#128958] text-white text-xs font-extrabold shadow-xs flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-50 disabled:pointer-events-none shrink-0 cursor-pointer"
+                  >
+                    {isSendingInvite ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <UserPlus className="w-4 h-4" />
+                    )}
+                    <span>Enviar</span>
+                  </button>
+                </div>
+
+                {inviteFeedback && (
+                  <div
+                    className={`flex items-start gap-2 rounded-xl px-3 py-2 text-[11px] font-semibold leading-snug ${
+                      inviteFeedback.type === 'ok'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800/60'
+                        : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900/50'
+                    }`}
+                  >
+                    {inviteFeedback.type === 'ok' ? (
+                      <Check className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#16A36A]" />
+                    ) : (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#E05252]" />
+                    )}
+                    <span>{inviteFeedback.text}</span>
+                  </div>
+                )}
+
+                {sentToUsernames.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] font-semibold text-gray-400">Enviados agora:</span>
+                    {sentToUsernames.map(u => (
+                      <span
+                        key={u}
+                        className="inline-flex items-center gap-1 text-[10px] font-bold text-[#16A36A] bg-[#16A36A]/10 px-2 py-0.5 rounded-full"
+                      >
+                        <Check className="w-2.5 h-2.5" />@{u}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {!inviteFeedback && sentToUsernames.length === 0 && (
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
+                    A pessoa recebe o convite na hora dentro do app e entra com 1 toque — sem precisar ler QR Code!
+                  </p>
+                )}
+              </form>
+
               {/* QR Code Card */}
               <div className="p-4 rounded-3xl bg-gradient-to-br from-[#16A36A]/10 via-[#21B77A]/5 to-transparent border border-[#16A36A]/25 flex flex-col sm:flex-row items-center gap-4">
                 <div

@@ -129,6 +129,22 @@ service cloud.firestore {
         && data.createdAt is number;
     }
 
+    function isValidDirectInvite(inviteId, data) {
+      return data.id == inviteId
+        && isValidId(data.listId)
+        && data.listName is string && data.listName.size() >= 1 && data.listName.size() <= 100
+        && isValidInviteCode(data.inviteCode)
+        && data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60
+        && (!('fromUsername' in data) || isValidUsername(data.fromUsername))
+        && (!('fromAvatar' in data) || (data.fromAvatar is string && data.fromAvatar.size() <= 140000))
+        && data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128
+        && isValidUsername(data.toUsername)
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
     // Reserva atômica de nomes de usuário únicos
     match /usernames/{username} {
       allow get: if isValidUsername(username) || isAdmin();
@@ -155,6 +171,32 @@ service cloud.firestore {
         && resource.data.ownerId == request.auth.uid
         && isValidInvite(inviteCode, request.resource.data);
       allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Convites diretos entre usuários pelo @usuario (somente remetente e destinatário têm acesso)
+    match /userInvites/{inviteId} {
+      allow list: if isSignedIn()
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow get: if isSignedIn()
+        && isValidId(inviteId)
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(inviteId)
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && isValidDirectInvite(inviteId, request.resource.data);
+      allow update: if isSignedIn()
+        && isValidId(inviteId)
+        && isValidDirectInvite(inviteId, request.resource.data)
+        && request.resource.data.fromUid == resource.data.fromUid
+        && request.resource.data.toUid == resource.data.toUid
+        && request.resource.data.listId == resource.data.listId
+        && request.resource.data.inviteCode == resource.data.inviteCode
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow delete: if isSignedIn()
+        && isValidId(inviteId)
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
     }
 
     // Listas compartilhadas em tempo real — SOMENTE membros têm acesso (admin NÃO lê conteúdo/valores)
