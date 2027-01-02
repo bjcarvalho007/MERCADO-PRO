@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   User,
+  UserCog,
   Settings,
   Sun,
   Moon,
@@ -185,13 +186,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-5 max-w-2xl mx-auto pb-24 md:pb-8">
+      {/* Environment Header: Perfil e Configurações */}
+      <div className="flex items-center gap-3">
+        <div className="w-11 h-11 rounded-2xl bg-[#16A36A]/15 text-[#16A36A] flex items-center justify-center shrink-0">
+          <UserCog className="w-5.5 h-5.5" />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight leading-tight">
+            Perfil e Configurações
+          </h2>
+          <p className="text-xs text-gray-500 dark:text-gray-400 leading-snug">
+            Aparência, tamanho das letras, sons, notificações, ajuda e backup
+          </p>
+        </div>
+      </div>
+
       {/* Segmented Switcher: Meu Perfil | Configurações */}
       {onOpenProfile && (
         <div className="grid grid-cols-2 p-1 rounded-2xl bg-gray-100 dark:bg-gray-800/80 border border-gray-200/70 dark:border-gray-700/60">
           <button
             type="button"
             onClick={onOpenProfile}
-            className="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 flex items-center justify-center gap-2 transition cursor-pointer"
+            className="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold text-gray-600 dark:text-gray-300 hover:text-[#16A36A] dark:hover:text-[#21B77A] flex items-center justify-center gap-2 transition cursor-pointer"
           >
             <User className="w-4 h-4" />
             <span>Meu Perfil</span>
@@ -205,16 +221,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       )}
-
-      {/* Header */}
-      <div>
-        <h2 className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight">
-          Configurações do App
-        </h2>
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          Aparência, tamanho das letras, sons, notificações, ajuda e backup
-        </p>
-      </div>
 
       {/* Floating Toasts */}
       {typeof document !== 'undefined' &&

@@ -14,7 +14,8 @@ import {
   HelpCircle,
   ShieldCheck,
   Settings,
-  Users
+  Users,
+  UserCog
 } from 'lucide-react';
 import { SyncState } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -51,6 +52,7 @@ export const Navigation: React.FC<NavigationProps> = ({
     label: string;
     mobileLabel: string;
     icon: React.ElementType;
+    mobileIcon?: React.ElementType;
     badge?: number;
   }[] = [
     { id: 'dashboard', label: 'Início', mobileLabel: 'Início', icon: Home },
@@ -58,7 +60,7 @@ export const Navigation: React.FC<NavigationProps> = ({
     { id: 'catalog', label: 'Produtos', mobileLabel: 'Produtos', icon: BookOpen },
     { id: 'contacts', label: 'Amigos & Família', mobileLabel: 'Amigos', icon: Users, badge: contactsCount },
     { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
-    { id: 'profile', label: 'Perfil', mobileLabel: 'Perfil', icon: User },
+    { id: 'profile', label: 'Perfil', mobileLabel: 'Perfil', icon: User, mobileIcon: UserCog },
   ];
 
   const desktopNavItems = [
@@ -304,7 +306,7 @@ export const Navigation: React.FC<NavigationProps> = ({
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#1D2521]/95 backdrop-blur-md border-t border-gray-200/80 dark:border-gray-800/80 px-1 pt-1 pb-safe shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
         <div className="grid grid-cols-6 items-center relative max-w-md mx-auto">
           {navItems.map(item => {
-            const Icon = item.icon;
+            const Icon = item.mobileIcon || item.icon;
             const isActive =
               activeTab === item.id || (item.id === 'profile' && activeTab === 'settings');
             return (
